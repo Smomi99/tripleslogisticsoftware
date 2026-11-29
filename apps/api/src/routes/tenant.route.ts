@@ -49,6 +49,7 @@ import { vgmEgmRouter } from './vgm-egm.route';
 import { incomeStatementRouter } from './income-statement.route';
 import { milestoneRouter } from './milestone.route';
 import { localSalesRouter } from './local-sales.route';
+import { bbReportRouter } from './bb-report.route';
 import { businessMatrixRouter } from './business-matrix.route';
 import { preAlertRouter } from './pre-alert.route';
 import { tariffRouter } from './tariff.route';
@@ -162,6 +163,9 @@ tenantRouter.use('/crm/agents', agentRouter);
 tenantRouter.use('/crm/agent-price-email', agentPriceEmailRouter);
 tenantRouter.use('/crm/employees', employeeRouter);
 tenantRouter.use('/crm/users', userRouter);
+
+// Report → BB Report (owner, 2026-11-29): the Bangladesh Bank monthly return.
+tenantRouter.use('/report/bb-report', bbReportRouter);
 
 // The one module an agent account can reach. Its routers authenticate with
 // authenticateAgent, which refuses a staff session — the mirror of every

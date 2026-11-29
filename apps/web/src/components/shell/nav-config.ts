@@ -156,6 +156,8 @@ const ROUTES: Record<string, RouteEntry> = {
   'ACCOUNTS.TA_DA': '/accounts/ta-da',
   'ACCOUNTS.BANK_SETUP': '/accounts/bank-setup',
   'ACCOUNTS.ACCOUNT_SETUP': '/accounts/account-setup',
+  // Owner request, 2026-11-29: the Bangladesh Bank monthly return.
+  'REPORT.BB_REPORT': '/report/bb-report',
   'CUSTOMER.SHIPMENT': '/portal/shipment',
 };
 

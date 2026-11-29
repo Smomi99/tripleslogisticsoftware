@@ -410,6 +410,21 @@ specified anywhere in this document**. Do not invent an answer — add to this l
 4. **Business-code formats** — only `PL-001` (port) is given. The prefix for every other table is
    unspecified.
 
+5. **BB Report** (Report → BB Report, owner request 2026-11-29; Bangladesh Bank Appendix 5 forms
+   97/98/99). These columns are recorded nowhere, so they print empty:
+   - **LCAF No. / Ref. No. and its date** on inbound bookings (98, 99 §2).
+   - **What an overseas agent owes us** — the collect-freight receivable (97 col 11, 13 and Part A),
+     the profit share receivable (98 col 12), the prepaid inbound receivable (99 §2 col 11).
+     Accounts only records agents as suppliers (cost blocks), never as debtors.
+   - **Money repatriated from agents**, with the encashment certificate ref. no. and date (97 §2).
+     Copy Doc Upload holds the certificate file only.
+   - **Inbound MBL No and the bill dates** — an inbound booking has no bill in the product; its HBL
+     is the number typed on IGM Update.
+   - **AIN No., the freight-forwarder licence no., the signing official and designation** — typed
+     on the screen for the export, kept in the browser, not stored.
+   - **Taxes deducted on remittances** (99 declaration).
+   EXP No and Date come only from a freight certificate, so a booking without one prints blank.
+
 Any field Claude Code proposes that is not in §5/§6 belongs here, not in the schema.
 
 ---

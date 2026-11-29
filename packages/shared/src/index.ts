@@ -8,6 +8,7 @@
 export * from './accounts';
 export * from './api';
 export * from './auth';
+export * from './bb-report';
 export * from './business-matrix';
 export * from './business-profile';
 export * from './customer-group';
