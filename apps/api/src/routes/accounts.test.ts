@@ -104,6 +104,8 @@ async function cleanup(): Promise<void> {
     'debit_invoice_cost',
     'debit_invoice_line',
     'debit_invoice',
+    'shipment_advise_booking',
+    'shipment_advise',
     'clp_booking',
     'clp',
     'shipment',
@@ -1011,5 +1013,66 @@ describe('Select Bank on the debit invoice (client, 2026-11-09)', () => {
     const fresh = await asA().post('/debit-invoices').send(otherInvoice(secondId));
     expect(fresh.status).toBe(400);
     expect(fresh.body.error.message).toContain('switched off on Account Set up');
+  });
+});
+
+describe('the bill numbers on the debit note (owner, 2026-11-29)', () => {
+  const pdfText = async (id: bigint) =>
+    extractPdfText(
+      (
+        await asA()
+          .get(`/debit-invoices/${id}/pdf`)
+          .buffer(true)
+          .parse((res, cb) => {
+            const parts: Buffer[] = [];
+            res.on('data', (c: Buffer) => parts.push(c));
+            res.on('end', () => cb(null, Buffer.concat(parts)));
+          })
+      ).body as Buffer,
+    );
+
+  it('names an export’s HBL and MBL once its advise has gone out, and nothing before', async () => {
+    const invoice = await owner.debitInvoice.findFirstOrThrow({
+      where: { tenantId: A.tenantId, shipmentId: A.shipmentId },
+      select: { id: true },
+    });
+    expect(await pdfText(invoice.id)).not.toContain('HBL NO');
+
+    const booking = await owner.shipment.findUniqueOrThrow({
+      where: { id: A.shipmentId },
+      select: { carrierId: true, polId: true, podId: true },
+    });
+    const advise = await owner.shipmentAdvise.create({
+      data: {
+        tenantId: A.tenantId,
+        code: `SA-${YEAR}-9A0001`,
+        seriesYear: YEAR,
+        shipmentId: A.shipmentId,
+        carrierId: booking.carrierId,
+        transitType: 'DIRECT',
+        polId: booking.polId,
+        podId: booking.podId,
+        houseBlNo: 'TSLHBL-A-0001',
+        mblNo: 'OCEAN-A-77',
+        status: 'DRAFT',
+      },
+      select: { id: true },
+    });
+    await owner.shipmentAdviseBooking.create({
+      data: { tenantId: A.tenantId, adviseId: advise.id, shipmentId: A.shipmentId },
+    });
+
+    // A draft advise has not reached the customer: its numbers wait.
+    expect(await pdfText(invoice.id)).not.toContain('TSLHBL-A-0001');
+
+    await owner.shipmentAdvise.update({
+      where: { id: advise.id },
+      data: { status: 'SENT', sentAt: new Date(), sentBy: A.superUserId },
+    });
+    const text = await pdfText(invoice.id);
+    expect(text).toContain('HBL NO');
+    expect(text).toContain('TSLHBL-A-0001');
+    expect(text).toContain('MBL NO');
+    expect(text).toContain('OCEAN-A-77');
   });
 });

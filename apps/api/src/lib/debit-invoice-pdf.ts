@@ -47,6 +47,13 @@ export interface DebitInvoicePdfInput {
     carrierName: string;
     commodity: string;
     requiredContainer: string;
+    /**
+     * The bill and box numbers (owner, 2026-11-29) — see `shipmentReferences`.
+     * Each prints only when it is on record; none on record prints no row.
+     */
+    houseBillNo: string | null;
+    masterBillNo: string | null;
+    containerNos: string[];
   } | null;
 
   currencyCode: string;
@@ -82,6 +89,40 @@ export interface DebitInvoicePdfInput {
     routingNo: string | null;
     ibanNo: string | null;
   } | null;
+}
+
+/**
+ * Which bill and box numbers the debit note names (owner, 2026-11-29):
+ *
+ * - export: HBL, MBL and container numbers;
+ * - import: MBL and container numbers — the house bill is the overseas
+ *   agent's, not ours.
+ *
+ * Cross-border travels the export path (shipping order, VGM, BL) and reads as
+ * export. Air has a HAWB and MAWB in their place and no containers.
+ *
+ * The numbers are the sent advise's — the ones the customer already holds, and
+ * the ones the BL is drawn from — and the container numbers are the finalised
+ * load plans', as the BL and the delivery order print them.
+ */
+export function shipmentReferences(args: {
+  inbound: boolean;
+  isAir: boolean;
+  advise: { houseBlNo: string; mblNo: string | null } | null;
+  containerNos: readonly (string | null)[];
+}): { houseBillNo: string | null; masterBillNo: string | null; containerNos: string[] } {
+  const clean = (value: string | null | undefined): string | null => {
+    const trimmed = value?.trim() ?? '';
+    return trimmed === '' ? null : trimmed;
+  };
+  const containers = args.isAir
+    ? []
+    : args.containerNos.map(clean).filter((no): no is string => no !== null);
+  return {
+    houseBillNo: args.inbound ? null : clean(args.advise?.houseBlNo),
+    masterBillNo: clean(args.advise?.mblNo),
+    containerNos: [...new Set(containers)],
+  };
 }
 
 const HULL = '#10243A';
@@ -189,7 +230,28 @@ export function renderDebitInvoicePdf(input: DebitInvoicePdfInput): Promise<Buff
       field('Commodity', b.commodity, left, col * 2 - 8, y);
       field('Required Container', b.requiredContainer, left + col * 2, col - 8, y);
       field('Inquiry No', b.inquiryNo, left + col * 3, col - 8, y);
-      y += 36;
+      y += 32;
+
+      // HBL · MBL · Container No — "if available": a number not on record is
+      // left off, not printed as a dash. The container list takes two columns
+      // and wraps, so a four-box booking reads in one place.
+      const refs: [label: string, value: string, span: number][] = [];
+      if (b.houseBillNo !== null) refs.push([b.isAir ? 'HAWB No' : 'HBL No', b.houseBillNo, 1]);
+      if (b.masterBillNo !== null) refs.push([b.isAir ? 'MAWB No' : 'MBL No', b.masterBillNo, 1]);
+      if (b.containerNos.length > 0) refs.push(['Container No', b.containerNos.join(', '), 2]);
+      if (refs.length > 0) {
+        let x = left;
+        let tallest = 0;
+        for (const [label, value, span] of refs) {
+          const w = col * span - 8;
+          doc.font('Helvetica-Bold').fontSize(9);
+          tallest = Math.max(tallest, doc.heightOfString(value, { width: w }));
+          field(label, value, x, w, y);
+          x += col * span;
+        }
+        y += 9 + tallest + 12;
+      }
+      y += 4;
     }
 
     // ----------------------------------------------------------- the lines

@@ -419,7 +419,8 @@ specified anywhere in this document**. Do not invent an answer — add to this l
    - **Money repatriated from agents**, with the encashment certificate ref. no. and date (97 §2).
      Copy Doc Upload holds the certificate file only.
    - **Inbound MBL No and the bill dates** — an inbound booking has no bill in the product; its HBL
-     is the number typed on IGM Update.
+     is the number typed on IGM Update. The debit note's import MBL (owner, 2026-11-29) waits on
+     the same field: it prints only when the booking has a sent advise carrying one.
    - **AIN No., the freight-forwarder licence no., the signing official and designation** — typed
      on the screen for the export, kept in the browser, not stored.
    - **Taxes deducted on remittances** (99 declaration).

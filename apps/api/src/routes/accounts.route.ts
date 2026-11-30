@@ -37,7 +37,9 @@ import {
 } from '@ff/shared';
 
 import { Prisma } from '../generated/prisma/client';
+import { liveAdviseOf } from '../lib/advise-group';
 import { amountInWords } from '../lib/amount-in-words';
+import { containersForShipments } from '../lib/bl-draft-view';
 import { CODE_RETRY_LIMIT, isUniqueViolation } from '../lib/codes';
 import { costOptionsFor } from '../lib/cost-options';
 import { type BaseCurrency, baseCurrency } from '../lib/currency-rate';
@@ -70,7 +72,7 @@ import {
   sellEditable,
   day,
 } from '../lib/debit-invoice';
-import { renderDebitInvoicePdf } from '../lib/debit-invoice-pdf';
+import { renderDebitInvoicePdf, shipmentReferences } from '../lib/debit-invoice-pdf';
 import { queueMail } from '../lib/email-queue';
 import { HttpError } from '../lib/http-error';
 import { nextDebitInvoiceNo, seriesYearOf } from '../lib/inquiry-no';
@@ -655,13 +657,25 @@ export async function invoiceDocument(
   tenantId: bigint,
   row: InvoiceRow,
 ): Promise<{ pdf: Buffer; filename: string }> {
-  const [letterhead, logo, base] = await Promise.all([
+  const b = row.shipment;
+  const isAir = b?.shipmentType === 'AIR';
+  const [letterhead, logo, base, advise, containers] = await Promise.all([
     letterheadOf(db, tenantId),
     logoOf(db, tenantId),
     baseCurrency(db, tenantId),
+    b === null ? null : liveAdviseOf(db, b.id, 'SENT'),
+    b === null || isAir ? [] : containersForShipments(db, [b.id]),
   ]);
+  const refs =
+    b === null
+      ? null
+      : shipmentReferences({
+          inbound: b.quotation.movementType === 'INBOUND',
+          isAir,
+          advise,
+          containerNos: containers.map((c) => c.containerNo),
+        });
 
-  const b = row.shipment;
   const isBase = base !== null && row.currencyId === base.id;
   const pdf = await renderDebitInvoicePdf({
     ...letterhead,
@@ -678,13 +692,16 @@ export async function invoiceDocument(
             bookingNo: b.code,
             quotationNo: b.quotation.code,
             inquiryNo: b.quotation.inquiry.code,
-            shipmentType: b.shipmentType === 'AIR' ? 'Air' : 'Sea',
-            isAir: b.shipmentType === 'AIR',
+            shipmentType: isAir ? 'Air' : 'Sea',
+            isAir,
             polName: b.pol.name,
             podName: b.pod.name,
             carrierName: b.carrier.name,
             commodity: b.commodities.map((c) => c.commodityItem.name).join(', ') || '—',
             requiredContainer: renderRequiredContainer(b.quotation.lines, b.quotation.inquiry.volumes),
+            houseBillNo: refs?.houseBillNo ?? null,
+            masterBillNo: refs?.masterBillNo ?? null,
+            containerNos: refs?.containerNos ?? [],
           },
     currencyCode: row.currencyCode,
     lines: row.lines.map((line) => ({

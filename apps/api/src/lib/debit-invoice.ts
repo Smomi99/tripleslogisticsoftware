@@ -100,6 +100,8 @@ export const BOOKING_SELECT = {
       id: true,
       code: true,
       quotationDate: true,
+      /** Export or import: which bill numbers the printed note names. */
+      movementType: true,
       inquiry: {
         select: {
           code: true,
