@@ -174,6 +174,27 @@ export default function CreditInvoicePage() {
             ))}
           </Select>
         </div>
+        {/* The Date column — the debit invoice's date — both days included. */}
+        <label className="flex min-w-0 flex-1 basis-36 flex-col gap-1 sm:w-40 sm:flex-none">
+          <span className="label-field">From</span>
+          <Input
+            type="date"
+            numeric
+            value={list.filters.fromDate ?? ''}
+            max={list.filters.toDate || undefined}
+            onChange={(e) => list.setFilter('fromDate', e.target.value)}
+          />
+        </label>
+        <label className="flex min-w-0 flex-1 basis-36 flex-col gap-1 sm:w-40 sm:flex-none">
+          <span className="label-field">To</span>
+          <Input
+            type="date"
+            numeric
+            value={list.filters.toDate ?? ''}
+            min={list.filters.fromDate || undefined}
+            onChange={(e) => list.setFilter('toDate', e.target.value)}
+          />
+        </label>
       </div>
 
       {list.error !== null && (
@@ -226,7 +247,7 @@ export default function CreditInvoicePage() {
           list.hasFilters ? (
             <EmptyState
               title="No credit invoices match those filters"
-              description="Try a different term, or clear them to see every supplier invoice."
+              description="Try a different term or a wider date range, or clear them to see every supplier invoice."
               action={
                 <Button variant="secondary" onClick={list.clearFilters}>
                   Clear filters

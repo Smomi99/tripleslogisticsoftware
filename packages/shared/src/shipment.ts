@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { listQuerySchema } from './api';
+import { listDay, listQuerySchema } from './api';
 
 import { CLP_LOADING_FAMILIES, type ClpLoadingFamily } from './clp';
 import { LOADING_TYPES, SHIPMENT_TYPES } from './inquiry';
@@ -559,17 +559,6 @@ export const SHIPMENT_LIST_TAB_STATUSES: Record<ShipmentListTab, readonly Shipme
 
 /** How many bookings each tab holds under the list's other filters. */
 export type ShipmentTabCountsDto = Record<ShipmentListTab, number>;
-
-/** A From / To day, or blank for no bound. A day that does not parse is refused, not read as no bound. */
-const listDay = z
-  .union([
-    z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the date picker.')
-      .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), 'Use the date picker.'),
-    z.literal(''),
-  ])
-  .optional();
 
 export const shipmentListQuerySchema = listQuerySchema.extend({
   /**

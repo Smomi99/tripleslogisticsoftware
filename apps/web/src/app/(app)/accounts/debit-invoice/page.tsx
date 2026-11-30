@@ -56,6 +56,8 @@ export default function DebitInvoiceListPage() {
 
   const columns: DataTableColumn<DebitInvoiceListRow>[] = useMemo(
     () => [
+      // The day From / To filter on (owner, 2026-11-30), so it is on the row.
+      { id: 'invoiceDate', header: 'Invoice Date', numeric: true, sortable: true, cell: (r) => r.invoiceDate },
       { id: 'inquiry', header: 'Inquiry No', cell: (r) => <span className="font-mono tabular-nums">{r.inquiryCode ?? '—'}</span> },
       {
         id: 'quotation',
@@ -170,6 +172,27 @@ export default function DebitInvoiceListPage() {
             <option value="OTHER">Other</option>
           </Select>
         </div>
+        {/* The invoice date, both days included. */}
+        <label className="flex min-w-0 flex-1 basis-36 flex-col gap-1 sm:w-40 sm:flex-none">
+          <span className="label-field">From</span>
+          <Input
+            type="date"
+            numeric
+            value={list.filters.fromDate ?? ''}
+            max={list.filters.toDate || undefined}
+            onChange={(e) => list.setFilter('fromDate', e.target.value)}
+          />
+        </label>
+        <label className="flex min-w-0 flex-1 basis-36 flex-col gap-1 sm:w-40 sm:flex-none">
+          <span className="label-field">To</span>
+          <Input
+            type="date"
+            numeric
+            value={list.filters.toDate ?? ''}
+            min={list.filters.fromDate || undefined}
+            onChange={(e) => list.setFilter('toDate', e.target.value)}
+          />
+        </label>
       </div>
 
       {list.error !== null && (
@@ -230,7 +253,7 @@ export default function DebitInvoiceListPage() {
           list.hasFilters ? (
             <EmptyState
               title="No invoices match those filters"
-              description="Try a different term, or clear them to see every invoice."
+              description="Try a different term or a wider date range, or clear them to see every invoice."
               action={
                 <Button variant="secondary" onClick={list.clearFilters}>
                   Clear filters

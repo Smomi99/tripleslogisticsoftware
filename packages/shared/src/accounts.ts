@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { listQuerySchema } from './api';
+import { DAY_RANGE_ORDER_ISSUE, dayRangeInOrder, listDay, listQuerySchema } from './api';
 import { type LoadingType, SHIPMENT_TYPES, type ShipmentType } from './inquiry';
 import type { ShipmentStatus } from './shipment';
 
@@ -287,11 +287,16 @@ export const awaitingFreightInvQuerySchema = listQuerySchema.extend({
 
 export const DEBIT_INVOICE_SORT_FIELDS = ['code', 'customer', 'invoiceDate', 'amount'] as const;
 
-export const debitInvoiceListQuerySchema = listQuerySchema.extend({
-  status: z.enum(DEBIT_INVOICE_DISPLAY_STATUSES).optional(),
-  kind: z.enum(DEBIT_INVOICE_KINDS).optional(),
-  sortBy: z.enum(DEBIT_INVOICE_SORT_FIELDS).optional(),
-});
+export const debitInvoiceListQuerySchema = listQuerySchema
+  .extend({
+    status: z.enum(DEBIT_INVOICE_DISPLAY_STATUSES).optional(),
+    kind: z.enum(DEBIT_INVOICE_KINDS).optional(),
+    /** The invoice date, both days included (owner, 2026-11-30). */
+    fromDate: listDay,
+    toDate: listDay,
+    sortBy: z.enum(DEBIT_INVOICE_SORT_FIELDS).optional(),
+  })
+  .refine(dayRangeInOrder, DAY_RANGE_ORDER_ISSUE);
 
 export const receivablePayableQuerySchema = listQuerySchema.extend({
   partyType: z.enum(LEDGER_PARTY_TYPES).optional(),

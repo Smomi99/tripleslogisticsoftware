@@ -1076,3 +1076,60 @@ describe('the bill numbers on the debit note (owner, 2026-11-29)', () => {
     expect(text).toContain('OCEAN-A-77');
   });
 });
+
+describe('From / To on the debit and credit invoice lists (owner, 2026-11-30)', () => {
+  // A day far from TODAY, so every other invoice in the file falls outside it.
+  const DAY = '2025-06-15';
+  const codes = (body: { data: { code: string }[] }) => body.data.map((r) => r.code);
+
+  it('filters the debit invoices on their invoice date, both days included', async () => {
+    await owner.debitInvoice.update({
+      where: { id: (await owner.debitInvoice.findFirstOrThrow({ where: { tenantId: A.tenantId, code: `DN-${YEAR}-000001` } })).id },
+      data: { invoiceDate: new Date(`${DAY}T00:00:00Z`) },
+    });
+
+    const exact = await asA().get(`/debit-invoices?fromDate=${DAY}&toDate=${DAY}`);
+    expect(exact.status, JSON.stringify(exact.body.error ?? {})).toBe(200);
+    expect(codes(exact.body)).toEqual([`DN-${YEAR}-000001`]);
+    expect(exact.body.data[0].invoiceDate).toBe(DAY);
+    expect(exact.body.meta.total).toBe(1);
+
+    // Either end alone is a bound.
+    expect(codes((await asA().get(`/debit-invoices?fromDate=2025-06-16&toDate=2025-12-31`)).body)).toEqual([]);
+    expect(codes((await asA().get(`/debit-invoices?toDate=${DAY}`)).body)).toEqual([`DN-${YEAR}-000001`]);
+    expect(codes((await asA().get(`/debit-invoices?fromDate=2025-06-16&limit=100`)).body)).not.toContain(`DN-${YEAR}-000001`);
+
+    // Blank is no bound.
+    const open = await asA().get('/debit-invoices?fromDate=&toDate=&limit=100');
+    expect(codes(open.body)).toContain(`DN-${YEAR}-000001`);
+  });
+
+  it('filters the credit invoices on the same date', async () => {
+    const res = await asA().get(`/credit-invoices?fromDate=${DAY}&toDate=${DAY}`);
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(200);
+    const rows = res.body.data as { debitInvoiceCode: string; date: string }[];
+    // The carrier's and the vendor's bills on DN-…-000001.
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.debitInvoiceCode))).toEqual(new Set([`DN-${YEAR}-000001`]));
+    expect(rows.every((r) => r.date === DAY)).toBe(true);
+
+    expect((await asA().get('/credit-invoices?fromDate=2025-06-16&toDate=2025-12-31')).body.data).toEqual([]);
+  });
+
+  it('refuses a From after its To, and a day that is not one, with the fix', async () => {
+    for (const path of ['/debit-invoices', '/credit-invoices']) {
+      const backwards = await asA().get(`${path}?fromDate=2025-06-20&toDate=${DAY}`);
+      expect(backwards.status).toBe(400);
+      expect(JSON.stringify(backwards.body.error)).toContain('The From date must be on or before the To date.');
+
+      const garbled = await asA().get(`${path}?fromDate=yesterday`);
+      expect(garbled.status).toBe(400);
+      expect(JSON.stringify(garbled.body.error)).toContain('Use the date picker.');
+    }
+  });
+
+  it('shows workspace B none of A’s invoices in the same range', async () => {
+    expect((await asB().get(`/debit-invoices?fromDate=${DAY}&toDate=${DAY}`)).body.data).toEqual([]);
+    expect((await asB().get(`/credit-invoices?fromDate=${DAY}&toDate=${DAY}`)).body.data).toEqual([]);
+  });
+});

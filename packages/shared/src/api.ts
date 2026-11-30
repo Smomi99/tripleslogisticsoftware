@@ -68,6 +68,32 @@ export const listQuerySchema = z.object({
 
 export type ListQuery = z.infer<typeof listQuerySchema>;
 
+/**
+ * A list's From / To day (owner, 2026-11-20), or blank for no bound. A day
+ * that does not parse is refused, not read as no bound.
+ */
+export const listDay = z
+  .union([
+    z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the date picker.')
+      .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), 'Use the date picker.'),
+    z.literal(''),
+  ])
+  .optional();
+
+/**
+ * From / To read as one range: a From after its To is refused with the fix,
+ * rather than answered with an empty list nobody can explain. For `.refine`.
+ */
+export const dayRangeInOrder = (q: { fromDate?: string | undefined; toDate?: string | undefined }): boolean =>
+  q.fromDate === undefined || q.fromDate === '' || q.toDate === undefined || q.toDate === '' || q.fromDate <= q.toDate;
+
+export const DAY_RANGE_ORDER_ISSUE = {
+  message: 'The From date must be on or before the To date.',
+  path: ['toDate'],
+};
+
 /** Default page size for every list screen (CLAUDE.md §8). */
 export const DEFAULT_PAGE_SIZE = 25;
 

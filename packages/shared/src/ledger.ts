@@ -7,7 +7,7 @@ import {
   type LedgerPartyType,
   SUPPLIER_PARTY_LABEL,
 } from './accounts';
-import { listQuerySchema } from './api';
+import { DAY_RANGE_ORDER_ISSUE, dayRangeInOrder, listDay, listQuerySchema } from './api';
 
 /**
  * Accounts — the books (docs/MODULE_ACCOUNTS.md §14).
@@ -353,11 +353,16 @@ export const openDocumentsQuerySchema = z.object({
 // ------------------------------------------------------ Credit Invoice list
 
 export const CREDIT_INVOICE_PAYMENT_FILTERS = ['UNPAID', 'PARTIAL', 'PAID'] as const;
-export const creditInvoiceListQuerySchema = listQuerySchema.extend({
-  partyType: z.enum(PAY_TO_PARTY_TYPES).optional(),
-  payment: z.enum(CREDIT_INVOICE_PAYMENT_FILTERS).optional(),
-  sortBy: z.enum(['date', 'amount']).optional(),
-});
+export const creditInvoiceListQuerySchema = listQuerySchema
+  .extend({
+    partyType: z.enum(PAY_TO_PARTY_TYPES).optional(),
+    payment: z.enum(CREDIT_INVOICE_PAYMENT_FILTERS).optional(),
+    /** The list's Date — its debit invoice's date — both days included (owner, 2026-11-30). */
+    fromDate: listDay,
+    toDate: listDay,
+    sortBy: z.enum(['date', 'amount']).optional(),
+  })
+  .refine(dayRangeInOrder, DAY_RANGE_ORDER_ISSUE);
 
 /**
  * Credit Invoice → Create New (client, 2026-10-21; §14.17): one supplier's

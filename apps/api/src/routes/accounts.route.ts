@@ -420,6 +420,21 @@ async function idsByPayment(db: TenantDb, tenantId: bigint, want: 'PAID' | 'PART
   return rows.map((r) => r.id);
 }
 
+/**
+ * From / To on an invoice date (owner, 2026-11-30), both days included.
+ * `invoice_date` is a plain date, so the bounds are the days themselves —
+ * there is no time zone to cross. Undefined when neither end is set.
+ */
+function invoiceDayFilter(query: { fromDate?: string | undefined; toDate?: string | undefined }): Prisma.DateTimeFilter | undefined {
+  const from = query.fromDate === undefined || query.fromDate === '' ? null : query.fromDate;
+  const to = query.toDate === undefined || query.toDate === '' ? null : query.toDate;
+  if (from === null && to === null) return undefined;
+  return {
+    ...(from === null ? {} : { gte: new Date(`${from}T00:00:00Z`) }),
+    ...(to === null ? {} : { lte: new Date(`${to}T00:00:00Z`) }),
+  };
+}
+
 accountsRouter.get('/debit-invoices', requirePermission(`${INVOICE}.VIEW`), async (req, res) => {
   const auth = req.auth!;
   const query = debitInvoiceListQuerySchema.parse(req.query);
@@ -433,10 +448,12 @@ accountsRouter.get('/debit-invoices', requirePermission(`${INVOICE}.VIEW`), asyn
       statusWhere = { id: { in: await idsByPayment(db, auth.tenantId, query.status) } };
     }
 
+    const invoicedOn = invoiceDayFilter(query);
     const where: Prisma.DebitInvoiceWhereInput = {
       deletedAt: null,
       ...statusWhere,
       ...(query.kind === undefined ? {} : { kind: query.kind }),
+      ...(invoicedOn === undefined ? {} : { invoiceDate: invoicedOn }),
       ...(query.search === undefined
         ? {}
         : {
@@ -1144,9 +1161,14 @@ accountsRouter.get('/credit-invoices', requirePermission(`${CREDIT}.VIEW`), asyn
     }
 
     const needle = query.search;
+    const invoicedOn = invoiceDayFilter(query);
     const where: Prisma.DebitInvoiceCostWhereInput = {
       deletedAt: null,
-      debitInvoice: { status: 'ISSUED', deletedAt: null },
+      debitInvoice: {
+        status: 'ISSUED',
+        deletedAt: null,
+        ...(invoicedOn === undefined ? {} : { invoiceDate: invoicedOn }),
+      },
       ...paymentWhere,
       ...(query.partyType === undefined ? {} : { partyType: query.partyType }),
       ...(needle === undefined
