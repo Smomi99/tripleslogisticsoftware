@@ -374,8 +374,10 @@ export const FEATURES: readonly FeatureDefinition[] = [
    * The tabs on My Shipments (owner, 2026-11-26). One feature per tab, so the
    * forwarder can show a customer's clerk the bookings and not the invoices.
    * Child screens: each is a tab on /portal/shipment, with no sidebar entry.
-   * Read only — Awaiting approval shows the proposal, the C/S team still
-   * decides it — and EXPORT_PDF prints what the forwarder already issued.
+   * Read only but for one thing: on Awaiting approval the customer approves
+   * or rejects the proposed sailing PO by PO (owner, 2026-12-01), APPROVE and
+   * REJECT apart as they are on Shipment Approval. EXPORT_PDF prints what the
+   * forwarder already issued.
    * The BL tab is CUSTOMER.BL_DRAFT, above.
    */
   { module: 'CUSTOMER', feature: 'CUSTOMER.INQUIRY', label: 'My Inquiries', actions: ['VIEW'], childScreen: true },
@@ -390,7 +392,7 @@ export const FEATURES: readonly FeatureDefinition[] = [
     module: 'CUSTOMER',
     feature: 'CUSTOMER.APPROVAL',
     label: 'My Awaiting Approval',
-    actions: ['VIEW'],
+    actions: ['VIEW', 'APPROVE', 'REJECT'],
     childScreen: true,
   },
   {

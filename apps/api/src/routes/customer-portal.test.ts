@@ -54,6 +54,7 @@ async function cleanup(): Promise<void> {
   const scope = `(SELECT id FROM tenant WHERE slug IN ('${SLUG_A}', '${SLUG_B}'))`;
   await owner.$executeRawUnsafe(`UPDATE "user" SET role_id = NULL WHERE tenant_id IN ${scope}`);
   for (const table of [
+    'email_log',
     'debit_invoice',
     'bl_draft',
     'shipment_advise_booking',
@@ -672,5 +673,171 @@ describe('permissions', () => {
     for (const { path } of LISTS) {
       expect((await get(`/api/tenant/portal/${path}`, staffToken)).status, path).toBe(403);
     }
+  });
+});
+
+describe('approving a proposed sailing (owner, 2026-12-01)', () => {
+  const post = (path: string, token: string, body: object) =>
+    request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Tenant-Slug', SLUG_A)
+      .send(body);
+
+  const url = (tag: string) => `/api/tenant/portal/approvals/${ids[`shipment${tag}`]}`;
+
+  const scheduleOf = async (tag: string) =>
+    owner.shipmentSchedule.findFirstOrThrow({
+      where: { shipmentId: ids[`shipment${tag}`]!, deletedAt: null },
+    });
+  const posOf = async (tag: string) =>
+    owner.shipmentPo.findMany({
+      where: { shipmentId: ids[`shipment${tag}`]!, deletedAt: null },
+      orderBy: { poNo: 'asc' },
+    });
+  const statusOf = async (tag: string) =>
+    (await owner.shipment.findFirstOrThrow({ where: { id: ids[`shipment${tag}`]! } })).status;
+
+  /** A body deciding PO-<tag>-1 on the live proposal. */
+  const decide = async (tag: string, decision: 'APPROVED' | 'REJECTED', comments?: string) => ({
+    scheduleId: (await scheduleOf(tag)).id.toString(),
+    decisions: [{ poId: (await posOf(tag))[0]!.id.toString(), decision, comments }],
+  });
+
+  /** Signs Bravo in again with these approval rights denied to that login. */
+  async function bravoWithout(...actions: string[]): Promise<string> {
+    const bravo = await owner.user.findFirstOrThrow({
+      where: { tenantId: tenantA, username: 'cp-bravo' },
+    });
+    await owner.userPermission.deleteMany({ where: { userId: bravo.id } });
+    const denied = await owner.permission.findMany({
+      where: { key: { in: actions.map((a) => `CUSTOMER.APPROVAL.${a}`) } },
+    });
+    await owner.userPermission.createMany({
+      data: denied.map((p) => ({
+        tenantId: tenantA,
+        userId: bravo.id,
+        permissionId: p.id,
+        effect: 'DENY' as const,
+      })),
+    });
+    return signIn('cp-bravo', SLUG_A);
+  }
+
+  it('shows the sailing in full, and none of the forwarder’s side', async () => {
+    const res = await get(url('A'), alphaToken).expect(200);
+    expect(res.body.data).toMatchObject({
+      code: 'BKG-A',
+      carrierName: 'CP Lines',
+      scheduleId: (await scheduleOf('A')).id.toString(),
+      legs: [{ legNo: 1, voyageNo: 'V-A' }],
+      pos: [
+        { poNo: 'PO-A-1', approvalStatus: 'PENDING' },
+        { poNo: 'PO-A-2', approvalStatus: 'REJECTED', rejectionComments: 'Too late' },
+      ],
+    });
+    expect(JSON.stringify(res.body)).not.toMatch(/approvedBy|proposedBy|bookingFile|carrierBookingNo|cp-desk/);
+  });
+
+  it('is not found for another customer, or another workspace', async () => {
+    const body = await decide('B', 'APPROVED');
+    for (const tag of ['B', 'F']) {
+      expect((await get(url(tag), alphaToken)).status, tag).toBe(404);
+      expect((await post(url(tag), alphaToken, body)).status, tag).toBe(404);
+    }
+    expect(await statusOf('B')).toBe('VESSEL_PROPOSED');
+    expect((await posOf('B'))[0]!.approvalStatus).toBe('PENDING');
+  });
+
+  it('cannot decide another booking’s PO through their own', async () => {
+    const body = {
+      scheduleId: (await scheduleOf('A')).id.toString(),
+      decisions: [{ poId: (await posOf('B'))[0]!.id.toString(), decision: 'APPROVED' }],
+    };
+    expect((await post(url('A'), alphaToken, body)).status).toBe(404);
+    expect((await posOf('B'))[0]!.approvalStatus).toBe('PENDING');
+  });
+
+  it('refuses staff, even holding every customer permission', async () => {
+    expect((await get(url('A'), staffToken)).status).toBe(403);
+    expect((await post(url('A'), staffToken, await decide('A', 'APPROVED'))).status).toBe(403);
+  });
+
+  it('needs the right for each decision', async () => {
+    const viewOnly = await bravoWithout('APPROVE', 'REJECT');
+    await get(url('B'), viewOnly).expect(200);
+    expect((await post(url('B'), viewOnly, await decide('B', 'APPROVED'))).status).toBe(403);
+
+    const approveOnly = await bravoWithout('REJECT');
+    expect((await post(url('B'), approveOnly, await decide('B', 'REJECTED', 'No'))).status).toBe(403);
+    expect((await posOf('B'))[0]!.approvalStatus).toBe('PENDING');
+
+    // Rights restored for the tests below.
+    await bravoWithout();
+  });
+
+  it('needs a reason for a rejection', async () => {
+    expect((await post(url('B'), bravoToken, await decide('B', 'REJECTED', '  '))).status).toBe(400);
+  });
+
+  it('refuses a decision on a sailing that is no longer the one proposed', async () => {
+    const body = { ...(await decide('A', 'APPROVED')), scheduleId: (await scheduleOf('B')).id.toString() };
+    const res = await post(url('A'), alphaToken, body);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('PROPOSAL_CHANGED');
+    expect(await statusOf('A')).toBe('VESSEL_PROPOSED');
+  });
+
+  it('approves, under the customer’s own login, and tells whoever proposed it', async () => {
+    const schedule = await scheduleOf('A');
+    const desk = await owner.user.findFirstOrThrow({
+      where: { tenantId: tenantA, username: `cp-desk-${tenantA}` },
+    });
+    await owner.shipmentSchedule.update({ where: { id: schedule.id }, data: { proposedBy: desk.id } });
+    const alpha = await owner.user.findFirstOrThrow({ where: { tenantId: tenantA, username: 'cp-alpha' } });
+
+    // Claiming to act for the customer is staff's field, and is not read here.
+    const res = await post(url('A'), alphaToken, {
+      ...(await decide('A', 'APPROVED')),
+      onBehalfOfCustomer: true,
+    }).expect(200);
+
+    expect(res.body.data).toMatchObject({
+      approved: 1,
+      total: 2,
+      shipmentStatus: 'APPROVED_FOR_SHIPMENT',
+    });
+    expect(await statusOf('A')).toBe('APPROVED_FOR_SHIPMENT');
+    expect((await posOf('A'))[0]).toMatchObject({
+      approvalStatus: 'APPROVED',
+      approvedBy: alpha.id,
+      approvedOnBehalf: false,
+    });
+    expect(await scheduleOf('A')).toMatchObject({
+      status: 'APPROVED',
+      decidedBy: alpha.id,
+      decidedOnBehalf: false,
+    });
+    const mail = await owner.emailLog.findMany({
+      where: { tenantId: tenantA, templateKey: 'SHIPMENT_APPROVAL_DECIDED' },
+    });
+    expect(mail.map((m) => m.toAddresses)).toEqual([[desk.email]]);
+  });
+
+  it('cannot be decided twice', async () => {
+    const res = await post(url('A'), alphaToken, await decide('A', 'REJECTED', 'Changed my mind'));
+    expect(res.status).toBe(404);
+    expect((await posOf('A'))[0]!.approvalStatus).toBe('APPROVED');
+    const list = await get('/api/tenant/portal/approvals', alphaToken).expect(200);
+    expect(list.body.data).toEqual([]);
+  });
+
+  it('rejects, with the reason carried to the schedule', async () => {
+    await post(url('B'), bravoToken, await decide('B', 'REJECTED', 'Sails too late')).expect(200);
+    expect(await statusOf('B')).toBe('REJECTED');
+    expect(await scheduleOf('B')).toMatchObject({
+      status: 'REJECTED',
+      rejectionComments: 'Sails too late',
+    });
   });
 });

@@ -4,7 +4,6 @@ import {
   type ApiSuccess,
   canTransition,
   CODE_PREFIX,
-  describeApproval,
   SHIPMENT_STATUS_LABEL,
   shipmentApprovalSchema,
   type ShipmentScheduleDto,
@@ -16,6 +15,12 @@ import { Prisma } from '../generated/prisma/client';
 import { queueMail } from '../lib/email-queue';
 import { HttpError } from '../lib/http-error';
 import { parseId, parseRefId } from '../lib/request';
+import {
+  type ApprovalResult,
+  lockShipment,
+  mailShipmentDecision,
+  recordShipmentDecision,
+} from '../lib/shipment-approval';
 import { transitionShipment } from '../lib/shipment-status';
 import { contentTypeOf, displayNameFromKey, openFile, putFile } from '../lib/storage';
 import { withTenant } from '../lib/tenant-client';
@@ -190,6 +195,9 @@ shipmentScheduleRouter.post(
     const input = shipmentScheduleInputSchema.parse(body);
 
     const { data, mail } = await withTenant(auth.tenantId, async (db) => {
+      // Taken before the status is read, so a decision on the sailing being
+      // replaced lands wholly before this or is refused after it.
+      await lockShipment(db, shipmentId);
       const shipment = await db.shipment.findFirst({
         where: { id: shipmentId, deletedAt: null },
         select: {
@@ -467,143 +475,17 @@ shipmentScheduleRouter.post(
       throw HttpError.forbidden('You may approve a PO but not reject one.');
     }
 
-    const { data, mail } = await withTenant(auth.tenantId, async (db) => {
-      const shipment = await db.shipment.findFirst({
-        where: { id: shipmentId, deletedAt: null },
-        select: { id: true, code: true, shipmentType: true, customer: { select: { name: true } } },
-      });
-      if (shipment === null) throw HttpError.notFound('Booking not found.');
-
-      const schedule = await db.shipmentSchedule.findFirst({
-        where: { shipmentId, deletedAt: null, status: 'PROPOSED' },
-        select: { id: true, versionNo: true, proposedBy: true },
-      });
-      if (schedule === null) {
-        throw new HttpError(
-          409,
-          'NO_PROPOSAL',
-          `${shipment.code} has no proposed schedule waiting for a decision.`,
-        );
-      }
-
-      const decidedAt = new Date();
-      const decidedIds = input.decisions.map((d) => parseRefId(d.poId, 'PO'));
-      const owned = await db.shipmentPo.findMany({
-        where: { id: { in: decidedIds }, shipmentId, deletedAt: null },
-        select: { id: true },
-      });
-      if (owned.length !== decidedIds.length) {
-        throw HttpError.notFound('One of those POs is not on this booking.');
-      }
-
-      for (const decision of input.decisions) {
-        await db.shipmentPo.update({
-          where: { id: parseRefId(decision.poId, 'PO') },
-          data: {
-            approvalStatus: decision.decision,
-            approvedBy: auth.userId,
-            approvedAt: decidedAt,
-            approvedOnBehalf: input.onBehalfOfCustomer,
-            rejectionComments:
-              decision.decision === 'REJECTED' ? (decision.comments ?? null) : null,
-            updatedBy: auth.userId,
-          },
-        });
-      }
-
-      // §5.3: what happens to the shipment follows from how many POs survived.
-      // Counted over every live PO, not only the ones just decided — a PO left
-      // PENDING is neither approved nor a reason to stop.
-      const [approvedCount, totalCount] = await Promise.all([
-        db.shipmentPo.count({ where: { shipmentId, deletedAt: null, approvalStatus: 'APPROVED' } }),
-        db.shipmentPo.count({ where: { shipmentId, deletedAt: null } }),
-      ]);
-
-      const accepted = approvedCount > 0;
-      const rejectionText = input.decisions
-        .filter((d) => d.decision === 'REJECTED')
-        .map((d) => (d.comments ?? '').trim())
-        .filter((c) => c !== '')
-        .join(' ');
-
-      await db.shipmentSchedule.update({
-        where: { id: schedule.id },
-        data: {
-          status: accepted ? 'APPROVED' : 'REJECTED',
-          decidedBy: auth.userId,
-          decidedAt,
-          decidedOnBehalf: input.onBehalfOfCustomer,
-          // The CHECK refuses a REJECTED schedule with no reason, which is the
-          // same rule §5.3 states — so the PO comments carry up to it.
-          rejectionComments: accepted ? null : rejectionText || 'No PO was approved.',
-          updatedBy: auth.userId,
-        },
-      });
-
-      await transitionShipment(db, {
+    const { result, mail } = await withTenant(auth.tenantId, (db) =>
+      recordShipmentDecision(db, {
         shipmentId,
-        to: accepted ? 'APPROVED_FOR_SHIPMENT' : 'REJECTED',
         userId: auth.userId,
-      });
+        decisions: input.decisions,
+        onBehalfOfCustomer: input.onBehalfOfCustomer,
+      }),
+    );
+    await mailShipmentDecision(auth.tenantId, shipmentId, auth.userId, mail);
 
-      // §6.5: "email the C/S team". The person who proposed the sailing is the
-      // one waiting on the answer; the workspace's standing BCC catches anyone
-      // else who needs to know.
-      const proposer =
-        schedule.proposedBy === null
-          ? null
-          : await db.user.findFirst({
-              where: { id: schedule.proposedBy },
-              select: { email: true },
-            });
-
-      const decidedByWords = input.onBehalfOfCustomer
-        ? 'Customer Service, on the customer behalf'
-        : 'the customer';
-
-      return {
-        data: {
-          approved: approvedCount,
-          total: totalCount,
-          summary: describeApproval(approvedCount, totalCount),
-          shipmentStatus: accepted ? 'APPROVED_FOR_SHIPMENT' : 'REJECTED',
-          scheduleStatus: accepted ? 'APPROVED' : 'REJECTED',
-        },
-        mail:
-          proposer?.email == null
-            ? null
-            : {
-                to: [proposer.email],
-                variables: {
-                  bookingNo: shipment.code,
-                  customerName: shipment.customer.name,
-                  outcome: accepted ? 'approved' : 'rejected',
-                  summary: describeApproval(approvedCount, totalCount),
-                  comments: rejectionText === '' ? '—' : rejectionText,
-                  decidedBy: decidedByWords,
-                  link: `/cs/shipment-booking/${shipmentId.toString()}?tab=approval`,
-                },
-              },
-      };
-    });
-
-    if (mail !== null) {
-      await queueMail({
-        tenantId: auth.tenantId,
-        templateKey: 'SHIPMENT_APPROVAL_DECIDED',
-        to: mail.to,
-        variables: mail.variables,
-        relatedType: 'shipment',
-        relatedId: shipmentId,
-        actorId: auth.userId,
-        fallback: {
-          subject: `Booking ${String(mail.variables.bookingNo)} — schedule ${String(mail.variables.outcome)}`,
-          bodyText: String(mail.variables.summary),
-        },
-      });
-    }
-
-    const payload: ApiSuccess<typeof data> = { success: true, data };
+    const payload: ApiSuccess<ApprovalResult> = { success: true, data: result };
     res.json(payload);
   },
 );

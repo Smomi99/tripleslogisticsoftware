@@ -39,7 +39,9 @@ import { useSession } from '@/lib/session';
  * reads it through RLS and a `customer_*_v` view, and this screen enforces
  * nothing on its own.
  *
- * Read only. Print opens the document the forwarder issued, in a new tab.
+ * Read only, but for Awaiting approval: a row there opens the sailing for the
+ * customer's decision (portal-approval.tsx). Print opens the document the
+ * forwarder issued, in a new tab.
  */
 
 // ------------------------------------------------------------------ helpers
@@ -392,7 +394,14 @@ export function BookingTab() {
 
 // -------------------------------------------------------- Awaiting approval
 
-export function ApprovalTab() {
+export function ApprovalTab({
+  onReview,
+}: {
+  /** Opens the proposed sailing on that booking, to read and decide. */
+  onReview: (bookingId: string) => void;
+}) {
+  const { can } = useSession();
+  const mayDecide = can('CUSTOMER.APPROVAL.APPROVE') || can('CUSTOMER.APPROVAL.REJECT');
   const { rows, isPending, error } = usePortalList<PortalApprovalRow>(
     '/api/tenant/portal/approvals',
     'Could not load the sailings awaiting your approval.',
@@ -441,8 +450,10 @@ export function ApprovalTab() {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-body text-steel">
-        Sailings your forwarder has proposed for these bookings. To approve or reject one, reply
-        to your forwarder&apos;s customer service team.
+        Sailings your forwarder has proposed for these bookings.{' '}
+        {mayDecide
+          ? 'Open one to check the schedule, then approve or reject each PO.'
+          : "To approve or reject one, reply to your forwarder's customer service team."}
       </p>
       <ErrorLine message={error} />
       <PortalTable
@@ -451,6 +462,15 @@ export function ApprovalTab() {
         columns={columns}
         getCode={(r) => r.code}
         codeHeader="Booking no"
+        actions={(r) => (
+          <button
+            type="button"
+            className="text-body text-harbour hover:underline"
+            onClick={() => onReview(r.id)}
+          >
+            {mayDecide ? 'Review & decide' : 'View schedule'}
+          </button>
+        )}
         empty={{
           title: 'Nothing awaiting your approval',
           description: 'When your forwarder proposes a vessel or flight for a booking, it appears here.',

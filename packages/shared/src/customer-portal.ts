@@ -1,8 +1,15 @@
+import { z } from 'zod';
+
 import type { DebitInvoiceKind, DebitInvoiceStatus } from './accounts';
 import type { BlDraftStatus } from './documentation';
 import type { LoadingType, MovementType, ShipmentType } from './inquiry';
 import type { QuotationStatus } from './quotation';
-import type { ShipmentStatus, ShippingOrderStatus } from './shipment';
+import {
+  type PoApprovalStatus,
+  poDecisionSchema,
+  type ShipmentStatus,
+  type ShippingOrderStatus,
+} from './shipment';
 
 /**
  * The customer portal's My Shipments page (owner, 2026-11-26): one tab per
@@ -151,6 +158,58 @@ export interface PortalApprovalRow {
   approvedCount: number;
   rejectedCount: number;
 }
+
+export interface PortalApprovalLeg {
+  legNo: number;
+  vesselName: string | null;
+  voyageNo: string | null;
+  flightNo: string | null;
+  flightTime: string | null;
+  originPortName: string;
+  destinationPortName: string;
+  etd: string | null;
+  eta: string | null;
+}
+
+export interface PortalApprovalPo {
+  id: string;
+  poNo: string;
+  approvalStatus: PoApprovalStatus;
+  rejectionComments: string | null;
+}
+
+/**
+ * The proposed sailing in full, as the customer decides on it. The carrier's
+ * booking number, the confirmation file and every staff name stay with the
+ * forwarder.
+ */
+export interface PortalApprovalDetail {
+  /** The booking. */
+  id: string;
+  code: string;
+  shipmentType: ShipmentType;
+  /** Sent back with the decision, so it lands on the sailing that was read. */
+  scheduleId: string;
+  carrierName: string;
+  transitType: 'DIRECT' | 'INDIRECT';
+  cutOffDate: string | null;
+  vgmDate: string | null;
+  siDate: string | null;
+  proposedAt: string;
+  legs: PortalApprovalLeg[];
+  pos: PortalApprovalPo[];
+}
+
+/**
+ * A customer's own decision. No `onBehalfOfCustomer`: that is C/S saying they
+ * are recording somebody else's word, and this is the customer's.
+ */
+export const portalApprovalSchema = z.object({
+  scheduleId: z.string().min(1),
+  decisions: z.array(poDecisionSchema).min(1, 'Decide on at least one PO.'),
+});
+
+export type PortalApprovalInput = z.infer<typeof portalApprovalSchema>;
 
 export interface PortalShippingOrderRow {
   id: string;

@@ -435,6 +435,12 @@ Booking header + proposed schedule, read-only. PO grid with selection checkboxes
 `Approved` / `Reject` + `Rejection comments` (mandatory on reject).
 On decision: update PO statuses, transition the shipment, email the C/S team.
 
+**The customer decides on their portal too** (owner, 2026-12-01): `My Shipments → Awaiting approval →
+Review & decide` shows the proposed sailing and the same per-PO `Approve` / `Reject`, under
+`CUSTOMER.APPROVAL.APPROVE` and `.REJECT`. One function records both
+(`apps/api/src/lib/shipment-approval.ts`); the customer's is under their own login, not on behalf.
+A decision names the proposal it was made on and is refused if another has replaced it.
+
 **Also a direct list screen** (client decision, 2026-09-03): `Customer Service → Shipment Approval`
 lists every booking whose schedule is in front of the customer, oldest first, with the PO tally on
 each row. `Show` switches between what is awaiting a decision and everything the screen covers.

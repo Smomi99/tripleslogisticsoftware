@@ -6,6 +6,8 @@ import {
   type BlDraftPrefillDto,
   blDraftInputSchema,
   type PortalAdviseRow,
+  portalApprovalSchema,
+  type PortalApprovalDetail,
   type PortalApprovalRow,
   type PortalBillRow,
   type PortalCargoReceiptRow,
@@ -31,7 +33,8 @@ import { loadQuotationForPrint, quotationDocument } from './quotation.route';
 import { adviseDocument, loadById as loadAdviseById } from './shipment-advise.route';
 import { shippingOrderDocument } from './shipping-order.route';
 import { HttpError } from '../lib/http-error';
-import { parseId } from '../lib/request';
+import { parseId, parseRefId } from '../lib/request';
+import { type ApprovalResult, mailShipmentDecision, recordShipmentDecision } from '../lib/shipment-approval';
 import { type TenantDb, withCustomer, withTenant } from '../lib/tenant-client';
 import { type AuthContext, authenticateCustomer } from '../middleware/authenticate';
 import { requirePermission } from '../middleware/require-permission';
@@ -99,9 +102,9 @@ function sendList<T>(res: { json: (body: ApiSuccess<T[]>) => void }, data: T[]):
  * page the customer was already sent would be far more surface than this.
  *
  * The forwarder session receives nothing but the id the first one proved, and
- * the renderers write nothing. This is the second place a customer request
- * runs as staff — the first is authenticate's own account lookup (CR-004
- * §5.5) — and it stays inside this file.
+ * the renderers write nothing. A customer request runs as staff in this way
+ * here and on Awaiting approval below — besides authenticate's own account
+ * lookup (CR-004 §5.5) — and it stays inside this file.
  */
 async function printOwned<T>(
   auth: AuthContext,
@@ -357,6 +360,165 @@ customerPortalRouter.get(
       );
     });
     sendList(res, data);
+  },
+);
+
+/**
+ * The booking this customer may decide on, proved in their own session: the
+ * view holds only their own bookings with a sailing waiting. Anything else —
+ * another company's, one already decided — is not found.
+ */
+async function awaitingBooking(auth: AuthContext, id: bigint): Promise<bigint> {
+  const rows = await asCustomer(
+    auth,
+    (db) => db.$queryRaw<{ id: bigint }[]>`SELECT id FROM customer_approval_v WHERE id = ${id}`,
+  );
+  const owned = rows[0]?.id;
+  if (owned === undefined) {
+    throw HttpError.notFound('No sailing is waiting for your decision on that booking.');
+  }
+  return owned;
+}
+
+/**
+ * GET /portal/approvals/:id — the proposed sailing in full.
+ *
+ * Ownership first, in the customer's session; then a forwarder session, because
+ * the carrier and vessel names come from tables a customer session never opens.
+ * Every column returned is named here.
+ */
+customerPortalRouter.get(
+  '/approvals/:id',
+  requirePermission('CUSTOMER.APPROVAL.VIEW'),
+  async (req, res) => {
+    const auth = req.auth!;
+    const shipmentId = await awaitingBooking(auth, parseId(req.params.id, 'booking'));
+
+    const data = await withTenant(auth.tenantId, async (db): Promise<PortalApprovalDetail> => {
+      const shipment = await db.shipment.findFirstOrThrow({
+        where: { id: shipmentId, customerId: customerOf(auth), deletedAt: null },
+        select: {
+          code: true,
+          shipmentType: true,
+          pos: {
+            where: { deletedAt: null },
+            orderBy: { poNo: 'asc' },
+            select: { id: true, poNo: true, approvalStatus: true, rejectionComments: true },
+          },
+        },
+      });
+      const schedule = await db.shipmentSchedule.findFirst({
+        where: { shipmentId, deletedAt: null, status: 'PROPOSED' },
+        select: {
+          id: true,
+          transitType: true,
+          cutOffDate: true,
+          vgmDate: true,
+          siDate: true,
+          proposedAt: true,
+          carrier: { select: { name: true } },
+          legs: {
+            where: { deletedAt: null },
+            orderBy: { legNo: 'asc' },
+            select: {
+              legNo: true,
+              voyageNo: true,
+              flightNo: true,
+              flightTime: true,
+              etd: true,
+              eta: true,
+              vessel: { select: { name: true } },
+              originPort: { select: { name: true } },
+              destinationPort: { select: { name: true } },
+            },
+          },
+        },
+      });
+      if (schedule === null) {
+        throw HttpError.notFound('No sailing is waiting for your decision on that booking.');
+      }
+
+      return {
+        id: shipmentId.toString(),
+        code: shipment.code,
+        shipmentType: shipment.shipmentType,
+        scheduleId: schedule.id.toString(),
+        carrierName: schedule.carrier.name,
+        transitType: schedule.transitType,
+        cutOffDate: stamp(schedule.cutOffDate),
+        vgmDate: day(schedule.vgmDate),
+        siDate: day(schedule.siDate),
+        proposedAt: schedule.proposedAt.toISOString(),
+        legs: schedule.legs.map((leg) => ({
+          legNo: leg.legNo,
+          vesselName: leg.vessel?.name ?? null,
+          voyageNo: leg.voyageNo,
+          flightNo: leg.flightNo,
+          flightTime: leg.flightTime,
+          originPortName: leg.originPort.name,
+          destinationPortName: leg.destinationPort.name,
+          etd: stamp(leg.etd),
+          eta: stamp(leg.eta),
+        })),
+        pos: shipment.pos.map((po) => ({
+          id: po.id.toString(),
+          poNo: po.poNo,
+          approvalStatus: po.approvalStatus,
+          rejectionComments: po.rejectionComments,
+        })),
+      };
+    });
+
+    const payload: ApiSuccess<PortalApprovalDetail> = { success: true, data };
+    res.json(payload);
+  },
+);
+
+/**
+ * POST /portal/approvals/:id — the customer approves or rejects, PO by PO.
+ *
+ * The one thing a customer does that changes a booking. Their session has no
+ * write on `shipment`, `shipment_po` or `shipment_schedule`, and stays that
+ * way: RLS is row-level, so opening it would open every column on their own
+ * rows. Ownership is proved in their session, then the same function Shipment
+ * Approval runs writes the decision, scoped to that booking and customer and
+ * recorded under their own login.
+ */
+customerPortalRouter.post(
+  '/approvals/:id',
+  requirePermission('CUSTOMER.APPROVAL.VIEW'),
+  async (req, res) => {
+    const auth = req.auth!;
+    const input = portalApprovalSchema.parse(req.body);
+
+    // Approve and reject are separate rights (§7); each decision needs its own.
+    for (const [decision, action, verb] of [
+      ['APPROVED', 'APPROVE', 'approve'],
+      ['REJECTED', 'REJECT', 'reject'],
+    ] as const) {
+      if (
+        input.decisions.some((d) => d.decision === decision) &&
+        !auth.permissions.has(`CUSTOMER.APPROVAL.${action}`)
+      ) {
+        throw HttpError.forbidden(`Your account may not ${verb} a PO.`);
+      }
+    }
+
+    const shipmentId = await awaitingBooking(auth, parseId(req.params.id, 'booking'));
+    const { result, mail } = await withTenant(auth.tenantId, (db) =>
+      recordShipmentDecision(db, {
+        shipmentId,
+        customerId: customerOf(auth),
+        scheduleId: parseRefId(input.scheduleId, 'schedule'),
+        userId: auth.userId,
+        decisions: input.decisions,
+        onBehalfOfCustomer: false,
+      }),
+    );
+    await mailShipmentDecision(auth.tenantId, shipmentId, auth.userId, mail);
+
+    const payload: ApiSuccess<ApprovalResult> = { success: true, data: result };
+    res.json(payload);
   },
 );
 

@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { BlDraftForm, type BlDraftFormValues, bodyFrom, valuesFrom } from './bl-draft-form';
+import { PortalApprovalReview } from './portal-approval';
 import {
   AdviseTab,
   ApprovalTab,
@@ -42,7 +43,8 @@ import { useSession } from '@/lib/session';
  *
  * A tab shows only with its own permission, so a forwarder can give a
  * customer's clerk the bookings without the invoices. The BL draft opens from
- * a row of the BL tab as a child screen (CLAUDE.md §8), with a Back link.
+ * a row of the BL tab as a child screen (CLAUDE.md §8), with a Back link, and
+ * so does a proposed sailing from a row of Awaiting approval.
  *
  * Everything this screen can reach is behind `authenticateCustomer` and
  * `withCustomer` on the server. The screen enforces nothing on its own.
@@ -65,6 +67,8 @@ export function PortalShipmentScreen() {
   const current = visibleTabs.includes(tab) ? tab : (visibleTabs[0] ?? 'BOOKING');
 
   const [openBill, setOpenBill] = useState<OpenBill | null>(null);
+  /** The booking whose proposed sailing is open for a decision. */
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const openId = openBill?.shipmentId ?? null;
   const [draft, setDraft] = useState<BlDraftDto | null>(null);
   const [values, setValues] = useState<BlDraftFormValues | null>(null);
@@ -290,6 +294,11 @@ export function PortalShipmentScreen() {
     );
   }
 
+  // The tabs unmount while this is open, so the lists reload on the way back.
+  if (reviewId !== null) {
+    return <PortalApprovalReview bookingId={reviewId} onBack={() => setReviewId(null)} />;
+  }
+
   function choose(next: PortalTab): void {
     setTab(next);
     setVisited((seen) => (seen.has(next) ? seen : new Set([...seen, next])));
@@ -304,7 +313,7 @@ export function PortalShipmentScreen() {
       case 'BOOKING':
         return <BookingTab />;
       case 'APPROVAL':
-        return <ApprovalTab />;
+        return <ApprovalTab onReview={setReviewId} />;
       case 'SHIPPING_ORDER':
         return <ShippingOrderTab />;
       case 'CARGO_RECEIPT':
