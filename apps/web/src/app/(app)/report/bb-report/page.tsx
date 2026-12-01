@@ -569,7 +569,9 @@ export default function BbReportPage() {
               </li>
               <li>
                 Outbound: one line per house bill issued on BL Print and not cancelled, dated by its Laden on Board date.
-                Inbound: one line per booking whose arrival was confirmed, dated by that confirmation.
+                Inbound: one line per booking whose arrival was confirmed, dated by that confirmation. Its HBL No is the
+                Agent HBL no on the booking&apos;s sent Shipment Advise (the IGM Update HBL when that is blank), its MBL No
+                is the advise&apos;s, and both are dated with the advise&apos;s ETD.
               </li>
               <li>
                 Money comes from the booking&apos;s issued debit invoices. Carrier cost blocks are the charges paid to
@@ -582,8 +584,7 @@ export default function BbReportPage() {
               </li>
               <li>
                 Columns marked * are not recorded anywhere in the product yet: LCAF No, money overseas agents owe us, and
-                encashment certificates. An inbound booking has no MBL or bill dates either. They print empty on the
-                export so you can fill them in.
+                encashment certificates. They print empty on the export so you can fill them in.
               </li>
             </ul>
           </details>

@@ -5568,6 +5568,10 @@ model ShipmentAdvise {
   houseBlNo String  @map("house_bl_no") @db.VarChar(64)
   /// Q18, "entry". Typed, and often only after the advise has gone out.
   mblNo     String? @map("mbl_no") @db.VarChar(64)
+  /// Inbound only (owner request, 2026-12-01): the house bill the overseas
+  /// agent issued, typed beside the MBL. `houseBlNo` is our own number; on an
+  /// import the agent's is the one Bangladesh Bank's forms 98 and 99 ask for.
+  agentHblNo String? @map("agent_hbl_no") @db.VarChar(64)
 
   status AdviseStatus @default(DRAFT)
 

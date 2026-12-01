@@ -144,6 +144,8 @@ export interface ShipmentAdviseDto {
   stuffingDate: string | null;
   houseBlNo: string;
   mblNo: string | null;
+  /** Inbound only: the overseas agent's house bill, typed after the MBL. */
+  agentHblNo: string | null;
   sentAt: string | null;
   sentByName: string | null;
   cancelReason: string | null;
@@ -201,6 +203,8 @@ export const shipmentAdviseHeaderSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date.')
     .nullish(),
   mblNo: optionalText(64),
+  /** Inbound bookings only; the API refuses it on any other. */
+  agentHblNo: optionalText(64),
 });
 
 export type ShipmentAdviseHeaderInput = z.infer<typeof shipmentAdviseHeaderSchema>;

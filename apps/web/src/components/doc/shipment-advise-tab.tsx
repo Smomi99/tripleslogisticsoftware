@@ -44,6 +44,7 @@ type Header = {
   eta: string;
   stuffingDate: string;
   mblNo: string;
+  agentHblNo: string;
 };
 
 const EMPTY_HEADER: Header = {
@@ -58,6 +59,7 @@ const EMPTY_HEADER: Header = {
   eta: '',
   stuffingDate: '',
   mblNo: '',
+  agentHblNo: '',
 };
 
 /** `2026-09-20T08:00:00.000Z` -> `2026-09-20T08:00`, for datetime-local. */
@@ -83,6 +85,7 @@ function headerFrom(source: ShipmentAdviseDto | ShipmentAdvisePrefillDto): Heade
     eta: toLocalInput(source.eta),
     stuffingDate: source.stuffingDate ?? '',
     mblNo: source.mblNo ?? '',
+    agentHblNo: source.agentHblNo ?? '',
   };
 }
 
@@ -95,6 +98,8 @@ export function ShipmentAdviseTab({
 }) {
   const { authorizedRequest, authorizedList, authorizedObjectUrl, can } = useSession();
   const isAir = booking.shipmentType === 'AIR';
+  // An import's house bill is the overseas agent's (owner request, 2026-12-01).
+  const isInbound = booking.movementType === 'INBOUND';
 
   const [advise, setAdvise] = useState<ShipmentAdviseDto | null>(null);
   const [prefill, setPrefill] = useState<ShipmentAdvisePrefillDto | null>(null);
@@ -205,6 +210,7 @@ export function ShipmentAdviseTab({
       eta: fromLocalInput(header.eta),
       stuffingDate: header.stuffingDate === '' ? null : header.stuffingDate,
       mblNo: header.mblNo === '' ? null : header.mblNo,
+      ...(isInbound ? { agentHblNo: header.agentHblNo === '' ? null : header.agentHblNo } : {}),
     };
   }
 
@@ -423,6 +429,20 @@ export function ShipmentAdviseTab({
             onChange={(e) => setHeader({ ...header, mblNo: e.target.value })}
           />
         </Field>
+        {isInbound && (
+          <Field
+            id="adviseAgentHblNo"
+            label={isAir ? 'Agent HAWB no' : 'Agent HBL no'}
+            hint="Typed — the house bill the overseas agent issued. BB Report prints it, dated with the ETD."
+          >
+            <Input
+              id="adviseAgentHblNo"
+              value={header.agentHblNo}
+              disabled={!editable}
+              onChange={(e) => setHeader({ ...header, agentHblNo: e.target.value })}
+            />
+          </Field>
+        )}
       </div>
 
       {/* CR-005: the bookings that share this EFR, and how each one stands. */}

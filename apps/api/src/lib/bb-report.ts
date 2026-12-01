@@ -25,7 +25,9 @@ import type { TenantDb } from './tenant-client';
  *   issue when that is blank). One line per bill; a bill covering several
  *   bookings (CR-005) adds up all of them.
  *   Inbound: every booking whose arrival was confirmed (Depart / Arrive), dated
- *   by that confirmation. Inbound bookings have no bill in the product.
+ *   by that confirmation. One line per booking. Its bill numbers are its sent
+ *   Shipment Advise's: the Agent HBL No (the IGM Update HBL when that is
+ *   blank) and the MBL No, both dated with the advise's ETD.
  *   Cross-border bookings are on neither form.
  *
  * Prepaid or collect is the booking's TOS (`freightTermsOf`): collect goes to
@@ -37,8 +39,8 @@ import type { TenantDb } from './tenant-client';
  * airlines / shipping lines", agent blocks are what the overseas agent billed,
  * and posted Expense-vouchers against an agent block are payments to them. EXP
  * No and Date are the freight certificate's. Columns nothing in the product
- * records (LCAF, what an agent owes us, encashment certificates, the MBL on an
- * inbound booking) come back empty, never guessed (CLAUDE.md §11).
+ * records (LCAF, what an agent owes us, encashment certificates) come back
+ * empty, never guessed (CLAUDE.md §11).
  */
 
 const ZERO = new Prisma.Decimal(0);
@@ -93,6 +95,23 @@ const SHIPMENT_SELECT = {
 } satisfies Prisma.ShipmentSelect;
 
 type ShipmentRow = Prisma.ShipmentGetPayload<{ select: typeof SHIPMENT_SELECT }>;
+
+/**
+ * An inbound booking, with the advise its bill numbers are read from: the sent
+ * one, as the debit note reads the import MBL — a draft's numbers wait until
+ * it goes out (Shipment Advise: "a sent advise cannot be edited").
+ */
+const ARRIVAL_SELECT = {
+  ...SHIPMENT_SELECT,
+  adviseBookings: {
+    where: { releasedAt: null, deletedAt: null, advise: { status: 'SENT' as const, deletedAt: null } },
+    orderBy: { id: 'desc' as const },
+    take: 1,
+    select: { advise: { select: { mblNo: true, agentHblNo: true, etd: true } } },
+  },
+} satisfies Prisma.ShipmentSelect;
+
+type ArrivalRow = Prisma.ShipmentGetPayload<{ select: typeof ARRIVAL_SELECT }>;
 
 const BILL_SELECT = {
   id: true,
@@ -264,10 +283,20 @@ function billLine(bill: BillRow, billDate: string, baseCode: string, owedAsOf: s
   };
 }
 
-/** One inbound line per booking. */
-function arrivalLine(shipment: ShipmentRow, baseCode: string, owedAsOf: string): Line {
+/**
+ * One inbound line per booking. Inbound skips BL Draft and BL Print, so its
+ * bills are the ones typed on its sent advise (owner, 2026-12-01): the Agent
+ * HBL No, dated with the advise's ETD, and the MBL No, dated with the house
+ * bill as an outbound line's is. A booking whose advise has no Agent HBL keeps
+ * the HBL typed on IGM Update, as before.
+ */
+function arrivalLine(shipment: ArrivalRow, baseCode: string, owedAsOf: string, dayOf: (d: Date) => string): Line {
   const money = moneyOf([shipment], baseCode, owedAsOf);
   const arrived = shipment.milestones[0]?.confirmedOn;
+  const advise = shipment.adviseBookings[0]?.advise ?? null;
+  const etd = advise?.etd == null ? null : dayOf(advise.etd);
+  const hblNo = advise?.agentHblNo?.trim() || shipment.igmUpdates[0]?.hblNo?.trim() || null;
+  const mblNo = advise?.mblNo?.trim() || null;
   return {
     terms: freightTermsOf(shipment.tos?.code ?? null),
     shipmentIds: [shipment.id],
@@ -278,12 +307,10 @@ function arrivalLine(shipment: ShipmentRow, baseCode: string, owedAsOf: string):
       shipmentType: shipment.shipmentType,
       counterpart:
         (money.agentNames.length > 0 ? money.agentNames.join(', ') : null) ?? shipment.preAlerts[0]?.agent.name ?? null,
-      // An inbound booking has no bill in the product: the HBL is the number
-      // typed on IGM Update, and the MBL and both dates are not recorded.
-      mblNo: null,
-      mblDate: null,
-      hblNo: shipment.igmUpdates[0]?.hblNo?.trim() || null,
-      hblDate: null,
+      mblNo,
+      mblDate: mblNo === null ? null : etd,
+      hblNo,
+      hblDate: hblNo === null ? null : etd,
       place: shipment.pol.country,
       // LCAF No. and its date are not recorded anywhere (§11).
       refNo: null,
@@ -364,7 +391,7 @@ async function arrivals(
   db: TenantDb,
   range: { gte?: Date; lte?: Date; lt?: Date },
   onlyWithAgentCost = false,
-): Promise<ShipmentRow[]> {
+): Promise<ArrivalRow[]> {
   return db.shipment.findMany({
     where: {
       deletedAt: null,
@@ -379,7 +406,7 @@ async function arrivals(
           }
         : {}),
     },
-    select: SHIPMENT_SELECT,
+    select: ARRIVAL_SELECT,
   });
 }
 
@@ -408,6 +435,7 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
   const baseCode = base === null ? 'BDT' : isoCurrency(base.currency);
   const company = await companyOf(db, tenantId);
   const opening = dayBefore(from);
+  const dayOf = dayIn(zone);
 
   const unclassifiedRows: BbUnclassifiedDto[] = [];
 
@@ -433,7 +461,7 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
   const inbound98: Line[] = [];
   const inbound99: Line[] = [];
   for (const shipment of await arrivals(db, { gte: utcDay(from), lte: utcDay(to) })) {
-    const line = arrivalLine(shipment, baseCode, to);
+    const line = arrivalLine(shipment, baseCode, to, dayOf);
     if (line.terms === 'COLLECT') inbound98.push(line);
     else if (line.terms === 'PREPAID') inbound99.push(line);
     else unclassifiedRows.push(unclassified(line, 'INBOUND'));
@@ -441,7 +469,7 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
 
   // 98 Part A: earlier collect arrivals with something still owed to the agent at the period's end.
   const outstanding98 = (await arrivals(db, { lt: utcDay(from) }, true))
-    .map((s) => arrivalLine(s, baseCode, to))
+    .map((s) => arrivalLine(s, baseCode, to, dayOf))
     .filter((l) => l.terms === 'COLLECT' && l.row.agentOutstandingFc.length > 0);
 
   // Payments to agents in the period.
@@ -489,8 +517,8 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
   // 98 §2: who each payment went to, with the booking's own line.
   const paidShipments = new Map<bigint, Line>();
   if (inboundCollectPaid.size > 0) {
-    const rows = await db.shipment.findMany({ where: { id: { in: [...inboundCollectPaid] } }, select: SHIPMENT_SELECT });
-    for (const s of rows) paidShipments.set(s.id, arrivalLine(s, baseCode, to));
+    const rows = await db.shipment.findMany({ where: { id: { in: [...inboundCollectPaid] } }, select: ARRIVAL_SELECT });
+    for (const s of rows) paidShipments.set(s.id, arrivalLine(s, baseCode, to, dayOf));
   }
   const paymentRows: BbPaymentRowDto[] = [];
   for (const p of payments) {

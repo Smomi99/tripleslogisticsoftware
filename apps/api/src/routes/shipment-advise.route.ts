@@ -76,6 +76,7 @@ const adviseArgs = {
         shipmentType: true,
         exporterName: true,
         customer: { select: { id: true, name: true } },
+        quotation: { select: { movementType: true } },
       },
     },
     carrier: { select: { name: true } },
@@ -207,6 +208,7 @@ function toDto(
     stuffingDate: day(row.stuffingDate),
     houseBlNo: row.houseBlNo,
     mblNo: row.mblNo,
+    agentHblNo: row.agentHblNo,
     sentAt: stamp(row.sentAt),
     sentByName: row.sentByUser?.username ?? null,
     cancelReason: row.cancelReason,
@@ -297,6 +299,7 @@ async function gather(db: TenantDb, shipmentId: bigint) {
       carrier: { select: { name: true } },
       pol: { select: { name: true } },
       pod: { select: { name: true } },
+      quotation: { select: { movementType: true } },
     },
   });
   if (shipment === null) throw HttpError.notFound('Booking not found.');
@@ -327,6 +330,21 @@ async function approvedSchedule(db: TenantDb, shipmentId: bigint) {
       },
     },
   });
+}
+
+/**
+ * Agent HBL No (owner request, 2026-12-01) is the overseas agent's house bill
+ * on an import. An export's house bill is our own `houseBlNo`, so the field
+ * is refused there rather than stored where nothing reads it.
+ */
+function agentHblNoFor(movementType: string, agentHblNo: string | null | undefined): string | null {
+  const value = agentHblNo?.trim() || null;
+  if (value !== null && movementType !== 'INBOUND') {
+    throw HttpError.badRequest('Agent HBL no is for inbound bookings only.', {
+      agentHblNo: ['Agent HBL no is for inbound bookings only.'],
+    });
+  }
+  return value;
 }
 
 /** A sent advise is the document, not a draft. §5 rule 3. */
@@ -521,6 +539,7 @@ shipmentAdviseRouter.get(
         eta: stamp(last?.eta ?? shipment.eta ?? null),
         stuffingDate: null,
         mblNo: null,
+        agentHblNo: null,
         lines: lines.map((line, index) => ({
           id: `draft-${index}`,
           bookingNo: codeOf.get(line.shipmentId.toString()) ?? shipment.code,
@@ -583,6 +602,7 @@ shipmentAdviseRouter.post(
 
     const data = await withTenant(auth.tenantId, async (db) => {
       const shipment = await gather(db, shipmentId);
+      const agentHblNo = agentHblNoFor(shipment.quotation.movementType, input.agentHblNo);
 
       // CR-005: on any live advise, not only one made from this booking.
       const existing = await liveAdviseOf(db, shipmentId);
@@ -635,6 +655,7 @@ shipmentAdviseRouter.post(
               stuffingDate: input.stuffingDate == null ? null : new Date(input.stuffingDate),
               houseBlNo,
               mblNo: input.mblNo ?? null,
+              agentHblNo,
               status: 'DRAFT',
               createdBy: auth.userId,
               updatedBy: auth.userId,
@@ -684,6 +705,7 @@ shipmentAdviseRouter.patch(
     const data = await withTenant(auth.tenantId, async (db) => {
       const row = await loadById(db, id);
       assertDraft(row);
+      const agentHblNo = agentHblNoFor(row.shipment.quotation.movementType, input.agentHblNo);
 
       await db.shipmentAdvise.update({
         where: { id },
@@ -699,6 +721,7 @@ shipmentAdviseRouter.patch(
           eta: input.eta == null ? null : new Date(input.eta),
           stuffingDate: input.stuffingDate == null ? null : new Date(input.stuffingDate),
           mblNo: input.mblNo ?? null,
+          agentHblNo,
           updatedBy: auth.userId,
         },
       });

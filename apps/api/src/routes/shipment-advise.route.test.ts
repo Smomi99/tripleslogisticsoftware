@@ -43,6 +43,7 @@ let token: string;
 
 const madeShipments: bigint[] = [];
 const madeClps: bigint[] = [];
+const madeQuotations: bigint[] = [];
 
 function as(t: string) {
   const wrap = (r: request.Test) =>
@@ -55,7 +56,10 @@ function as(t: string) {
 }
 
 /** A booking with two POs, cargo received on one EFR, and an approved sailing. */
-async function booking(label: string): Promise<{ id: bigint; code: string }> {
+async function booking(
+  label: string,
+  movement: 'AS_SOURCE' | 'INBOUND' = 'AS_SOURCE',
+): Promise<{ id: bigint; code: string }> {
   const src = await owner.shipment.findFirstOrThrow({
     where: { deletedAt: null, shipmentType: 'SEA' },
     select: {
@@ -74,13 +78,27 @@ async function booking(label: string): Promise<{ id: bigint; code: string }> {
     select: { id: true, name: true },
   });
 
+  // An import is decided by its quotation: copy the source one as INBOUND.
+  let quotationId = src.quotationId;
+  if (movement === 'INBOUND') {
+    const { id: _id, createdAt: _c, updatedAt: _u, ...quote } = await owner.quotation.findFirstOrThrow({
+      where: { id: src.quotationId },
+    });
+    const copy = await owner.quotation.create({
+      data: { ...quote, code: `QTAD-${RUN}-${label}`, movementType: 'INBOUND' },
+      select: { id: true },
+    });
+    madeQuotations.push(copy.id);
+    quotationId = copy.id;
+  }
+
   const code = `BKGAD-${RUN}-${label}`;
   const shipment = await owner.shipment.create({
     data: {
       tenantId: src.tenantId,
       code,
       seriesYear: src.seriesYear,
-      quotationId: src.quotationId,
+      quotationId,
       customerId: src.customerId,
       carrierId: src.carrierId,
       polId: src.polId,
@@ -291,6 +309,9 @@ afterAll(async () => {
       (SELECT id FROM shipment_schedule WHERE shipment_id = ${id})`);
     await owner.$executeRawUnsafe(`DELETE FROM shipment_schedule WHERE shipment_id = ${id}`);
     await owner.$executeRawUnsafe(`DELETE FROM shipment WHERE id = ${id}`);
+  }
+  for (const id of madeQuotations) {
+    await owner.$executeRawUnsafe(`DELETE FROM quotation WHERE id = ${id}`);
   }
   await owner.$disconnect();
 });
@@ -599,6 +620,58 @@ describe('the advise is built from what the operation actually did', () => {
       .post(`/api/tenant/documentation/bookings/${bk.id}/advise`)
       .send(header);
     expect(second.status, JSON.stringify(second.body)).toBe(201);
+  });
+});
+
+describe('Agent HBL no — inbound only (owner request, 2026-12-01)', () => {
+  async function headerFor(id: bigint) {
+    const pre = await as(token).get(`/api/tenant/documentation/bookings/${id}/advise/prefill`);
+    expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+    expect(pre.body.data.agentHblNo).toBeNull();
+    return {
+      carrierId: pre.body.data.carrierId,
+      transitType: pre.body.data.transitType,
+      polId: pre.body.data.polId,
+      podId: pre.body.data.podId,
+    };
+  }
+
+  it('is saved with an import’s advise and changed while it is a draft', async () => {
+    const bk = await booking('import', 'INBOUND');
+    await finalisedClp(bk.id, 'MSCU7654340');
+    const header = await headerFor(bk.id);
+
+    const made = await as(token)
+      .post(`/api/tenant/documentation/bookings/${bk.id}/advise`)
+      .send({ ...header, mblNo: 'SITC26SHCTG0101', agentHblNo: '  SHA-HBL-7781 ' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.data).toMatchObject({ mblNo: 'SITC26SHCTG0101', agentHblNo: 'SHA-HBL-7781' });
+
+    const changed = await as(token)
+      .patch(`/api/tenant/documentation/shipment-advise/${made.body.data.id}`)
+      .send({ ...header, agentHblNo: 'SHA-HBL-7782' });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body.data.agentHblNo).toBe('SHA-HBL-7782');
+  });
+
+  it('is refused on an export, where the house bill is our own', async () => {
+    const bk = await booking('export');
+    await finalisedClp(bk.id, 'MSCU7654355');
+    const header = await headerFor(bk.id);
+
+    const refused = await as(token)
+      .post(`/api/tenant/documentation/bookings/${bk.id}/advise`)
+      .send({ ...header, agentHblNo: 'SHA-HBL-9' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toBe('Agent HBL no is for inbound bookings only.');
+    expect(await owner.shipmentAdvise.count({ where: { shipmentId: bk.id } })).toBe(0);
+
+    // Blank is not a value, so the export's own form saves as before.
+    const made = await as(token)
+      .post(`/api/tenant/documentation/bookings/${bk.id}/advise`)
+      .send({ ...header, agentHblNo: '' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body.data.agentHblNo).toBeNull();
   });
 });
 

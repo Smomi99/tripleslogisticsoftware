@@ -153,6 +153,20 @@ of Booking no :"*.
   **"No need CLP for Air Shipment."** These contradict. See §3.7 and §12 Q1.
 - Same three buttons. No email-subject line was written on the air sheet.
 
+### 2.2A Agent HBL No on an inbound advise — owner request, 2026-12-01
+
+An import's house bill is issued by the overseas agent, not by us (inbound skips BL Draft and BL
+Print, Menu F44). On an **inbound** booking the advise header gains **`Agent HBL no`** (air:
+`Agent HAWB no`), typed, right after `MBL no`. Stored in `shipment_advise.agent_hbl_no`
+(varchar 64, nullable — migration `20261201100000_shipment_advise_agent_hbl_no`; affects
+`shipment_advise` only). The API refuses it on an outbound or cross-border booking. Like the rest
+of the header it is saved while the advise is a draft; a sent advise is cancelled and reissued.
+
+**BB Report** reads it for every inbound line (forms 98 and 99): `HBL No` is the sent advise's
+Agent HBL no (the IGM Update HBL when that is blank), `HBL Date` is the advise's ETD, and the
+advise's `MBL No` fills `MBL No`, dated with the same ETD as an outbound line's MBL is dated with
+its house bill. A draft advise's numbers wait until it is sent, as the debit note's import MBL does.
+
 ### 2.3 BL Draft — Sea, staff (`BL Draft-outbound`)
 
 Title: *"BL draft ( Only for Outbound shipment-Sea)"*. B12: *"Internal Customer Service team will use"*.

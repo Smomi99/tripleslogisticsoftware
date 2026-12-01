@@ -268,6 +268,24 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     });
   };
 
+  /**
+   * An import's advise: Agent HBL No and MBL typed on it (owner, 2026-12-01).
+   * Sent unless told otherwise; a draft's numbers must not reach the report.
+   */
+  const importAdvise = async (shipment: { id: bigint }, agentHblNo: string, etd: string, sent = true) => {
+    sa += 1;
+    const advise = await owner.shipmentAdvise.create({
+      data: {
+        tenantId, code: `SA-2026-7${tag}${String(sa).padStart(2, '0')}`, seriesYear: 2026, shipmentId: shipment.id, carrierId: carrier.id,
+        transitType: 'DIRECT', polId: shanghai, podId: ctg, houseBlNo: `TSLHBL${tag}${String(sa).padStart(3, '0')}`,
+        mblNo: `MBLIN${tag}${sa}`, agentHblNo, etd: new Date(etd), status: 'DRAFT',
+      },
+      select: { id: true },
+    });
+    await owner.shipmentAdviseBooking.create({ data: { tenantId, adviseId: advise.id, shipmentId: shipment.id } });
+    if (sent) await owner.shipmentAdvise.update({ where: { id: advise.id }, data: { status: 'SENT', sentAt: new Date() } });
+  };
+
   const arrived = async (shipment: { id: bigint }, date: string, hblNo: string) => {
     await owner.shipmentMilestone.create({ data: { tenantId, shipmentId: shipment.id, kind: 'ARRIVED', confirmedOn: at(date) } });
     await owner.igmUpdate.create({ data: { tenantId, shipmentId: shipment.id, hblNo } });
@@ -318,12 +336,16 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
 
     const earlierIn = await booking('INBOUND', fob);
     await arrived(earlierIn, '2026-08-02', `DKS${tag}2408`);
+    // Not sent yet, so its numbers wait: the IGM Update HBL stays.
+    await importAdvise(earlierIn, `AGTDRAFT${tag}`, '2026-07-20T06:00:00.000Z', false);
     const earlierInInvoice = await invoice(earlierIn.id, BDT('10000'), { agentId: dk, agentUsd: '3600' });
     await pay(earlierInInvoice.agentCostId!, '2026-09-09', 1000);
 
     // 99 §2: inbound, prepaid.
     const prepaidIn = await booking('INBOUND', cfr);
     await arrived(prepaidIn, '2026-10-12', `SF${tag}26003`);
+    // ETD 3 Oct 20:30 UTC is 4 Oct in Dhaka: the date is the workspace's day.
+    await importAdvise(prepaidIn, `AGT${tag}99`, '2026-10-03T20:30:00.000Z');
     await invoice(prepaidIn.id, BDT('15000'), { carrierUsd: '50' });
   }
 
@@ -385,7 +407,15 @@ describe('BB Report', () => {
     expect(data.amountPayable).toEqual(usd('480.00'));
 
     expect(data.inbound).toHaveLength(1);
-    expect(data.inbound[0]).toMatchObject({ hblNo: 'SFBA26003', place: 'China', carrierFc: usd('50.00') });
+    // The sent advise's Agent HBL No, not the IGM Update HBL, dated with its ETD.
+    expect(data.inbound[0]).toMatchObject({
+      hblNo: 'AGTBA99',
+      hblDate: '2026-10-04',
+      mblNo: expect.stringMatching(/^MBLINBA\d+$/),
+      mblDate: '2026-10-04',
+      place: 'China',
+      carrierFc: usd('50.00'),
+    });
     // Paid to agents on prepaid bookings in October: only the posted 50.
     expect(data.remitted).toEqual(usd('50.00'));
   });
@@ -396,9 +426,12 @@ describe('BB Report', () => {
     expect(data.shipments).toHaveLength(1);
     expect(data.shipments[0]).toMatchObject({
       counterpart: 'DK International BA',
+      // No advise: the IGM Update HBL, and nothing to date it with.
       hblNo: 'DKSBA2610',
+      hblDate: null,
       place: 'China',
       mblNo: null,
+      mblDate: null,
       refNo: null,
       customerFc: usd('1000.00'),
       customerBase: '120000.00',
@@ -406,7 +439,14 @@ describe('BB Report', () => {
     });
 
     expect(data.outstanding).toHaveLength(1);
-    expect(data.outstanding[0]).toMatchObject({ hblNo: 'DKSBA2408', agentFc: usd('3600.00'), agentOutstandingFc: usd('2600.00') });
+    // Its advise is still a draft, so the IGM Update HBL stands.
+    expect(data.outstanding[0]).toMatchObject({
+      hblNo: 'DKSBA2408',
+      hblDate: null,
+      mblNo: null,
+      agentFc: usd('3600.00'),
+      agentOutstandingFc: usd('2600.00'),
+    });
 
     expect(data.payments).toHaveLength(1);
     expect(data.payments[0]).toMatchObject({
