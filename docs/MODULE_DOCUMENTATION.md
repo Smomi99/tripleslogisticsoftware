@@ -159,8 +159,9 @@ An import's house bill is issued by the overseas agent, not by us (inbound skips
 Print, Menu F44). On an **inbound** booking the advise header gains **`Agent HBL no`** (air:
 `Agent HAWB no`), typed, right after `MBL no`. Stored in `shipment_advise.agent_hbl_no`
 (varchar 64, nullable — migration `20261201100000_shipment_advise_agent_hbl_no`; affects
-`shipment_advise` only). The API refuses it on an outbound or cross-border booking. Like the rest
-of the header it is saved while the advise is a draft; a sent advise is cancelled and reissued.
+`shipment_advise` only). The API refuses it on an outbound or cross-border booking. It is saved
+with the header while the advise is a draft, and — with `MBL no` — by **`Save bill numbers`** once
+it has been sent (§2.2B).
 
 **BB Report** reads it for every inbound line (forms 98 and 99): `HBL No` is the sent advise's
 Agent HBL no (the IGM Update HBL when that is blank), `HBL Date` is the advise's ETD, and the
@@ -172,6 +173,33 @@ outbound and inbound alike: the advise's ETD (an inbound booking's sent advise),
 own ETD, else — with no ETD on record — the line's old date (Laden on Board, or the inbound arrival
 confirmation), so no line goes missing. Which bookings qualify does not change: an issued house bill
 outbound, a confirmed arrival inbound. An outbound HBL is still printed with its Laden on Board date.
+
+### 2.2B An import's BL: the agent's HBL, or Skip BL — owner request, 2026-12-01
+
+An import's house bill is the overseas agent's, so on an **inbound** booking (sea and air alike):
+
+1. **The BL carries the agent's number.** `bl_draft.bl_no` is the advise's `Agent HBL no`, never
+   our `house_bl_no`. With no Agent HBL on the sent advise the draft is refused (`NO_AGENT_HBL`) and
+   the BL tab says to type it first (owner's choice over falling back to our number).
+2. **Bill numbers on a sent advise.** `PATCH /shipment-advise/:id/bill-numbers` (Shipment Advise
+   EDIT) saves `MBL no` and `Agent HBL no` on a draft or **sent** advise — on exports too, for the
+   MBL — since they arrive from the carrier and the agent after the advise has gone. The rest of a
+   sent advise still changes only by cancel and reissue. A BL draft not yet approved takes a new
+   Agent HBL as its number; once a BL is approved its numbers are fixed (cancel the BL first).
+3. **`Skip BL`** (new action `DOCUMENTATION.BL_DRAFT.SKIP`) on the BL tab of an advised import with
+   no live BL draft. The agent's BL must be uploaded (owner) — unless a House BL copy is already on
+   file — and is stored as Copy Doc Upload's **House BL** paper (`copy_document` HOUSE_BL), one per
+   booking on the advise. Every booking on the advise moves `ADVISED → BL_SKIPPED` (new status).
+   **`Cancel the skip`** (BL Draft CANCEL) returns them to `ADVISED`; the file stays on file.
+   While skipped, no BL draft can be made and the advise cannot be cancelled.
+4. `BL_SKIPPED` sits with the drafted and issued bills: the Shipment Advise list's *Advised* view,
+   a new *Skipped* view on the BL Draft list, and Accounts' ready-to-invoice stage. BL Print never
+   lists it — there is no bill of ours to issue.
+5. Where an import's house bill number is shown — the BL tab, the BL Draft list's line and Copy Doc
+   Upload's *House BL No* — it is the Agent HBL (Copy Doc: else IGM Update's HBL).
+
+Migration `20261201110000_inbound_bl_skip`: `shipment_status` gains `BL_SKIPPED`; permission
+`DOCUMENTATION.BL_DRAFT.SKIP`. No table changes.
 
 ### 2.3 BL Draft — Sea, staff (`BL Draft-outbound`)
 

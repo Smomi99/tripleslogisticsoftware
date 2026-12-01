@@ -264,6 +264,28 @@ export const shipmentAdviseCancelSchema = z.object({
 
 export type ShipmentAdviseCancelInput = z.infer<typeof shipmentAdviseCancelSchema>;
 
+/**
+ * The bill numbers on an advise, typed or corrected after it has gone (owner,
+ * 2026-12-01): they come from the carrier and the agent, often later. The rest
+ * of a sent advise still changes only by cancelling and reissuing it.
+ */
+export const shipmentAdviseBillNumbersSchema = z.object({
+  mblNo: optionalText(64),
+  /** Inbound bookings only; the API refuses it on any other. */
+  agentHblNo: optionalText(64),
+});
+
+export type ShipmentAdviseBillNumbersInput = z.infer<typeof shipmentAdviseBillNumbersSchema>;
+
+/**
+ * An import's `Skip BL` (owner, 2026-12-01): no BL is drafted here, and the
+ * overseas agent's BL is kept instead — as Copy Doc Upload's House BL paper.
+ */
+export interface BlSkipDto {
+  /** The agent's BL on file for this booking, uploaded here or on Copy Doc Upload. */
+  houseBl: { fileName: string; uploadedAt: string; uploadedByName: string | null } | null;
+}
+
 // ------------------------------------------------------------------ BL draft
 
 export const BL_DRAFT_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'CANCELLED'] as const;

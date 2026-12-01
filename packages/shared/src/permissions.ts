@@ -625,7 +625,8 @@ export const FEATURES: readonly FeatureDefinition[] = [
     module: 'DOCUMENTATION',
     feature: 'DOCUMENTATION.BL_DRAFT',
     label: 'BL Draft',
-    actions: [...MASTER_APPROVE, 'SEND', 'EXPORT_PDF', 'CANCEL'],
+    // SKIP: an import's `Skip BL`, the agent's BL uploaded instead (owner, 2026-12-01).
+    actions: [...MASTER_APPROVE, 'SEND', 'EXPORT_PDF', 'CANCEL', 'SKIP'],
   },
   /*
    * The client's Make Templet / Use Templet (§3.5). Its own feature rather

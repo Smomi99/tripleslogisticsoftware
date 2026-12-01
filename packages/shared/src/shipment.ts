@@ -31,6 +31,8 @@ export const SHIPMENT_STATUSES = [
   'BL_DRAFTED',
   // MODULE_DOCUMENTATION §13: BL Print issued the bill (Menu F22, "BL Issue").
   'BL_ISSUED',
+  // Inbound only (owner, 2026-12-01): the agent's BL was uploaded instead of drafting one.
+  'BL_SKIPPED',
   'SHORT_CLOSED',
   'CANCELLED',
 ] as const;
@@ -48,6 +50,7 @@ export const SHIPMENT_STATUS_LABEL: Record<ShipmentStatus, string> = {
   ADVISED: 'Shipment advised',
   BL_DRAFTED: 'BL drafted',
   BL_ISSUED: 'BL issued',
+  BL_SKIPPED: 'BL skipped',
   SHORT_CLOSED: 'Short closed',
   CANCELLED: 'Cancelled',
 };
@@ -142,7 +145,8 @@ export const SHIPMENT_TRANSITIONS: Record<ShipmentStatus, readonly ShipmentStatu
    * is one waiting for one — and that is also how a re-issue works: cancel,
    * then make another.
    */
-  ADVISED: ['BL_DRAFTED', 'CARGO_RECEIVED', 'CANCELLED'],
+  // BL_SKIPPED: an import's `Skip BL`, the agent's BL uploaded instead (owner, 2026-12-01).
+  ADVISED: ['BL_DRAFTED', 'BL_SKIPPED', 'CARGO_RECEIVED', 'CANCELLED'],
   // A cancelled BL draft returns the booking to the advise it still has, and a
   // replacement draft moves it forward again from there. No self-loop: unlike a
   // revised schedule, neither of these is re-decided in place.
@@ -154,6 +158,8 @@ export const SHIPMENT_TRANSITIONS: Record<ShipmentStatus, readonly ShipmentStatu
    * draft does. There is no "un-issue" that leaves the draft standing.
    */
   BL_ISSUED: ['ADVISED', 'CANCELLED'],
+  // Cancelling the skip returns the booking to its advise, to draft a BL or skip again.
+  BL_SKIPPED: ['ADVISED', 'CANCELLED'],
   SHORT_CLOSED: ['CANCELLED'],
   CANCELLED: [],
 };
@@ -228,6 +234,7 @@ export function shipmentAction(
         permission: 'DOCUMENTATION.BL_PRINT.VIEW',
       };
     case 'BL_ISSUED':
+    case 'BL_SKIPPED':
     case 'SHORT_CLOSED':
     case 'CANCELLED':
       return { label: 'View', permission: 'CUSTOMER_SERVICE.CARGO_BOOKING.VIEW' };
@@ -724,7 +731,7 @@ export const SHIPMENT_WORKLISTS = {
     feature: 'DOCUMENTATION.SHIPMENT_ADVISE',
     tab: 'shipment-advise',
     awaiting: ['CARGO_RECEIVED'],
-    settled: ['ADVISED', 'BL_DRAFTED', 'BL_ISSUED'],
+    settled: ['ADVISED', 'BL_DRAFTED', 'BL_ISSUED', 'BL_SKIPPED'],
     waiting: 'The shipment advise to go to the customer.',
     views: [
       {
@@ -736,7 +743,7 @@ export const SHIPMENT_WORKLISTS = {
       {
         id: 'ADVISED',
         label: 'Advised',
-        statuses: ['ADVISED', 'BL_DRAFTED', 'BL_ISSUED'],
+        statuses: ['ADVISED', 'BL_DRAFTED', 'BL_ISSUED', 'BL_SKIPPED'],
         hint: 'The customer has the advise, with its House BL or HAWB number.',
       },
     ],
@@ -752,7 +759,7 @@ export const SHIPMENT_WORKLISTS = {
     feature: 'DOCUMENTATION.BL_DRAFT',
     tab: 'bl',
     awaiting: ['ADVISED'],
-    settled: ['BL_DRAFTED', 'BL_ISSUED'],
+    settled: ['BL_DRAFTED', 'BL_ISSUED', 'BL_SKIPPED'],
     waiting: 'A bill of lading to be drafted and agreed.',
     views: [
       {
@@ -766,6 +773,12 @@ export const SHIPMENT_WORKLISTS = {
         label: 'Drafted',
         statuses: ['BL_DRAFTED', 'BL_ISSUED'],
         hint: 'Approved drafts. BL Print issues them and prints the originals.',
+      },
+      {
+        id: 'SKIPPED',
+        label: 'Skipped',
+        statuses: ['BL_SKIPPED'],
+        hint: "Imports with no BL drafted here: the overseas agent's BL was uploaded instead.",
       },
     ],
   },

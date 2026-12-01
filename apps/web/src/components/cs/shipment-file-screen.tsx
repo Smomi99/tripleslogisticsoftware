@@ -54,6 +54,7 @@ const TONE: Record<ShipmentStatus, 'active' | 'pending' | 'inactive' | 'overdue'
   ADVISED: 'active',
   BL_DRAFTED: 'active',
   BL_ISSUED: 'active',
+  BL_SKIPPED: 'active',
   SHORT_CLOSED: 'inactive',
   CANCELLED: 'overdue',
 };

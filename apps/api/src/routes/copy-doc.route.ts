@@ -239,7 +239,10 @@ copyDocRouter.get('/copy-docs', requirePermission(`${FEATURE}.VIEW`), async (req
         orderBy: { id: 'asc' },
         select: { shipmentId: true, commodityItem: { select: { name: true } } },
       }),
-      db.shipmentAdvise.findMany({ where: { id: { in: adviseIds } }, select: { id: true, houseBlNo: true, mblNo: true } }),
+      db.shipmentAdvise.findMany({
+        where: { id: { in: adviseIds } },
+        select: { id: true, houseBlNo: true, mblNo: true, agentHblNo: true },
+      }),
       loadSources(db, ids),
     ]);
     const shipmentOf = new Map(shipments.map((s) => [s.id.toString(), s]));
@@ -259,7 +262,11 @@ copyDocRouter.get('/copy-docs', requirePermission(`${FEATURE}.VIEW`), async (req
           ...row,
           importerName: s.importerName,
           commodity: names.length === 0 ? null : names.join(', '),
-          houseBlNo: advise?.houseBlNo ?? src.igm?.hblNo ?? null,
+          // An import's house bill is the agent's (owner, 2026-12-01): the advise's Agent HBL first.
+          houseBlNo:
+            booking.movementType === 'INBOUND'
+              ? (advise?.agentHblNo?.trim() || src.igm?.hblNo || advise?.houseBlNo) ?? null
+              : (advise?.houseBlNo ?? src.igm?.hblNo ?? null),
           mblNo: advise?.mblNo ?? null,
           movementType: booking.movementType,
           onFile: COPY_DOCUMENT_KINDS.filter((k) => resolve(k, booking, src).dto.source !== null).length,

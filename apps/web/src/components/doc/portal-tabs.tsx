@@ -347,7 +347,8 @@ export function QuotationTab() {
 function bookingTone(status: ShipmentStatus): StatusTone {
   if (status === 'CANCELLED' || status === 'REJECTED') return 'overdue';
   if (status === 'SHORT_CLOSED') return 'inactive';
-  if (status === 'BL_ISSUED') return 'active';
+  // A skipped BL (an import, the agent's BL on file) has gone as far as an issued one.
+  if (status === 'BL_ISSUED' || status === 'BL_SKIPPED') return 'active';
   return 'pending';
 }
 

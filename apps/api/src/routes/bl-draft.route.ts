@@ -27,6 +27,7 @@ import {
   containersForShipments,
   loadBlDraftById,
   loadLiveBlDraft,
+  noAgentHblMessage,
 } from '../lib/bl-draft-view';
 import { type BlDraftPdfInput, type BlPrintMark, renderBlDraftPdf } from '../lib/bl-draft-pdf';
 import { letterheadOf, logoOf } from '../lib/letterhead';
@@ -202,12 +203,19 @@ export async function createBlDraft(
 ): Promise<bigint> {
   const shipment = await db.shipment.findFirst({
     where: { id: args.shipmentId, deletedAt: null },
-    select: { id: true, code: true, shipmentType: true },
+    select: { id: true, code: true, shipmentType: true, status: true, quotation: { select: { movementType: true } } },
   });
   if (shipment === null) throw HttpError.notFound('Booking not found.');
 
   assertBillComplete(args.input, shipment.shipmentType);
   const terms = billTerms(shipment.shipmentType);
+  if (shipment.status === 'BL_SKIPPED') {
+    throw new HttpError(
+      409,
+      'BL_SKIPPED',
+      `${shipment.code} skipped the ${terms.short} for the agent's. Cancel the skip before drafting one.`,
+    );
+  }
 
   // CR-005: the advise this booking is on, made from it or from another
   // booking of its EFR. The bill is that advise's, one for all its bookings.
@@ -218,6 +226,17 @@ export async function createBlDraft(
       'NO_ADVISE',
       `${shipment.code} has no sent shipment advise. The ${terms.short} number is allocated there.`,
     );
+  }
+
+  /*
+   * An import's house bill is the overseas agent's (owner, 2026-12-01): its BL
+   * carries the Agent HBL No typed on the advise, never a number of ours, and
+   * is not drafted until that number is there.
+   */
+  const inbound = shipment.quotation.movementType === 'INBOUND';
+  const agentHblNo = advise.agentHblNo?.trim() || null;
+  if (inbound && agentHblNo === null) {
+    throw new HttpError(409, 'NO_AGENT_HBL', noAgentHblMessage(shipment.code, shipment.shipmentType));
   }
 
   const existing = await db.blDraft.findFirst({
@@ -246,7 +265,7 @@ export async function createBlDraft(
           shipmentId: advise.shipmentId,
           adviseId: advise.id,
           origin: args.origin,
-          blNo: advise.houseBlNo,
+          blNo: inbound && agentHblNo !== null ? agentHblNo : advise.houseBlNo,
           deliveryAgentId: args.deliveryAgentId,
           deliveryAgentText: args.deliveryAgentText,
           ...blDraftWriteData(args.input, shipment.shipmentType),

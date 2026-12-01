@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 
 import { BlDraftForm, type BlDraftFormValues, bodyFrom, valuesFrom } from './bl-draft-form';
 import { BlPrintActions } from './bl-print-actions';
+import { BlSkippedPanel, SkipBlButton } from './bl-skip-panel';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, Input } from '@/components/ui/field';
@@ -142,7 +143,15 @@ export function BlDraftTab({
     }
   }
 
+  // An import that skipped its BL for the agent's (owner, 2026-12-01): nothing to draft.
+  if (booking.status === 'BL_SKIPPED') return <BlSkippedPanel booking={booking} onChanged={onChanged} />;
+
   if (!loaded || values === null) return <p className="text-body text-steel">Loading…</p>;
+
+  const skipped = () => {
+    void load();
+    onChanged();
+  };
 
   if (draft === null && prefill === null) {
     return (
@@ -154,7 +163,14 @@ export function BlDraftTab({
   }
 
   if (draft === null && prefill?.blockedReason != null) {
-    return <EmptyState title="Not ready to draft" description={prefill.blockedReason} />;
+    // An import may still skip the BL for the agent's, whatever is missing for a draft.
+    return (
+      <EmptyState
+        title="Not ready to draft"
+        description={prefill.blockedReason}
+        action={<SkipBlButton booking={booking} onSkipped={skipped} variant="primary" />}
+      />
+    );
   }
 
   const editable = draft === null || draft.status === 'DRAFT' || draft.status === 'SUBMITTED';
@@ -255,6 +271,7 @@ export function BlDraftTab({
             Draft
           </Button>
         )}
+        {draft === null && <SkipBlButton booking={booking} onSkipped={skipped} />}
         {draft !== null && editable && can('DOCUMENTATION.BL_DRAFT.EDIT') && (
           <Button
             disabled={isPending}

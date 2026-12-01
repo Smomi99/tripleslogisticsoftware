@@ -291,6 +291,12 @@ export function ShipmentAdviseTab({
   }
 
   const editable = advise === null || advise.status === 'DRAFT';
+  /*
+   * The bill numbers come from the carrier and the agent, often after the
+   * advise has gone (owner, 2026-12-01), so a sent advise still takes them —
+   * saved on their own, by `Save bill numbers`.
+   */
+  const numbersEditable = editable || (advise?.status === 'SENT' && can('DOCUMENTATION.SHIPMENT_ADVISE.EDIT'));
 
   return (
     <div className="flex flex-col gap-4">
@@ -424,8 +430,9 @@ export function ShipmentAdviseTab({
           hint="Typed — it comes from the carrier."
         >
           <Input
+            id="adviseMblNo"
             value={header.mblNo}
-            disabled={advise?.status === 'CANCELLED'}
+            disabled={!numbersEditable}
             onChange={(e) => setHeader({ ...header, mblNo: e.target.value })}
           />
         </Field>
@@ -433,12 +440,12 @@ export function ShipmentAdviseTab({
           <Field
             id="adviseAgentHblNo"
             label={isAir ? 'Agent HAWB no' : 'Agent HBL no'}
-            hint="Typed — the house bill the overseas agent issued. BB Report prints it, dated with the ETD."
+            hint="Typed — the overseas agent's house bill. The import's BL carries it, and BB Report prints it."
           >
             <Input
               id="adviseAgentHblNo"
               value={header.agentHblNo}
-              disabled={!editable}
+              disabled={!numbersEditable}
               onChange={(e) => setHeader({ ...header, agentHblNo: e.target.value })}
             />
           </Field>
@@ -616,6 +623,26 @@ export function ShipmentAdviseTab({
             Save changes
           </Button>
         )}
+        {advise?.status === 'SENT' && can('DOCUMENTATION.SHIPMENT_ADVISE.EDIT') && (
+          <Button
+            disabled={isPending}
+            onClick={() => {
+              void run(
+                () =>
+                  authorizedRequest(`/api/tenant/documentation/shipment-advise/${advise.id}/bill-numbers`, {
+                    method: 'PATCH',
+                    body: {
+                      mblNo: header.mblNo === '' ? null : header.mblNo,
+                      ...(isInbound ? { agentHblNo: header.agentHblNo === '' ? null : header.agentHblNo } : {}),
+                    },
+                  }),
+                'Bill numbers saved',
+              );
+            }}
+          >
+            Save bill numbers
+          </Button>
+        )}
         {advise !== null && editable && can('DOCUMENTATION.SHIPMENT_ADVISE.BUILD') && (
           <Button
             variant="secondary"
@@ -675,8 +702,8 @@ export function ShipmentAdviseTab({
 
       {advise?.status === 'SENT' && (
         <p className="text-cell text-steel">
-          Sent {advise.sentAt?.slice(0, 10)} by {advise.sentByName ?? 'the system'}. A sent advise
-          cannot be edited — cancel it and issue another.
+          Sent {advise.sentAt?.slice(0, 10)} by {advise.sentByName ?? 'the system'}. Only its bill
+          numbers can still change; for anything else, cancel it and issue another.
         </p>
       )}
 

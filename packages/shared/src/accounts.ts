@@ -108,6 +108,7 @@ export const INVOICEABLE_SHIPMENT_STATUSES = [
   'ADVISED',
   'BL_DRAFTED',
   'BL_ISSUED',
+  'BL_SKIPPED',
   'SHORT_CLOSED',
 ] as const satisfies readonly ShipmentStatus[];
 
@@ -121,13 +122,15 @@ export const READY_TO_INVOICE_STATUSES = [
   'ADVISED',
   'BL_DRAFTED',
   'BL_ISSUED',
+  // An import whose BL was skipped for the agent's (owner, 2026-12-01): as far along as an issued bill.
+  'BL_SKIPPED',
 ] as const satisfies readonly ShipmentStatus[];
 
 export const AWAITING_STAGES = ['READY', 'EARLIER'] as const;
 export type AwaitingStage = (typeof AWAITING_STAGES)[number];
 
 export const AWAITING_STAGE_LABEL: Record<AwaitingStage, string> = {
-  READY: 'Advised, BL drafted or issued',
+  READY: 'Advised, BL drafted, issued or skipped',
   EARLIER: 'Earlier stages',
 };
 

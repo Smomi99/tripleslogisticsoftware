@@ -4514,6 +4514,10 @@ enum ShipmentStatus {
   /// MODULE_DOCUMENTATION §13 — BL Print (Menu K7) has issued the bill. The
   /// Menu sheet's chain (F22) is "… SI Submission > BL Issue > Debit Note".
   BL_ISSUED
+  /// Inbound only (owner, 2026-12-01): no BL is drafted here — the overseas
+  /// agent's BL was uploaded instead (copy_document HOUSE_BL). Reached from
+  /// ADVISED by `Skip BL`; cancelling the skip goes back there.
+  BL_SKIPPED
   SHORT_CLOSED
   CANCELLED
 

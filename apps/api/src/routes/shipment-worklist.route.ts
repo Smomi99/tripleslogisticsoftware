@@ -300,11 +300,18 @@ async function detailsFor(
           select: {
             houseBlNo: true,
             mblNo: true,
+            // An import's bill is the agent's (owner, 2026-12-01).
+            agentHblNo: true,
             bookings: { where: LIVE_MEMBERSHIP, select: { shipmentId: true, shipment: { select: { code: true } } } },
           },
         },
       },
     });
+    const skipped = new Set(
+      (await db.shipment.findMany({ where: { id: { in: ids }, status: 'BL_SKIPPED' }, select: { id: true } })).map((r) =>
+        r.id.toString(),
+      ),
+    );
     const drafts = await db.blDraft.findMany({
       where: {
         adviseId: { in: memberships.map((m) => m.adviseId) },
@@ -330,9 +337,14 @@ async function detailsFor(
       const t = termsOf(m.shipmentId);
       const house = t.houseShort;
       if (draft === undefined) {
+        // Only an import's advise holds an Agent HBL, and its bill carries that number.
+        const houseNo = m.advise.agentHblNo?.trim() || m.advise.houseBlNo;
+        const bills = `${house} ${houseNo}${m.advise.mblNo === null ? '' : `, ${t.master} ${m.advise.mblNo}`}`;
         out.set(
           key,
-          `${house} ${m.advise.houseBlNo}${m.advise.mblNo === null ? '' : `, ${t.master} ${m.advise.mblNo}`} — no draft yet${shared}`,
+          skipped.has(key)
+            ? `${bills} — skipped, the agent's ${t.short} is on file${shared}`
+            : `${bills} — no draft yet${shared}`,
         );
         continue;
       }

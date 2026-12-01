@@ -56,6 +56,8 @@ export interface LiveAdvise {
   shipmentId: bigint;
   houseBlNo: string;
   mblNo: string | null;
+  /** Inbound only: the overseas agent's house bill, which an import's BL carries. */
+  agentHblNo: string | null;
   sentAt: Date | null;
 }
 
@@ -66,6 +68,7 @@ const liveAdviseSelect = {
   shipmentId: true,
   houseBlNo: true,
   mblNo: true,
+  agentHblNo: true,
   sentAt: true,
 } as const;
 

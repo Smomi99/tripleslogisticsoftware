@@ -89,7 +89,10 @@ export interface CopyDocRow extends MilestoneRow {
   importerName: string | null;
   /** G6 "Commodity". */
   commodity: string | null;
-  /** L6 "House BL No": the advise's, or IGM Update's HBL No on an inbound booking without one. */
+  /**
+   * L6 "House BL No": the advise's. On an import, the agent's — the advise's
+   * Agent HBL No, else IGM Update's HBL No (owner, 2026-12-01).
+   */
   houseBlNo: string | null;
   /** M6 "MBL No". */
   mblNo: string | null;

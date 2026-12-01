@@ -308,6 +308,7 @@ afterAll(async () => {
     await owner.$executeRawUnsafe(`DELETE FROM shipment_schedule_leg WHERE schedule_id IN
       (SELECT id FROM shipment_schedule WHERE shipment_id = ${id})`);
     await owner.$executeRawUnsafe(`DELETE FROM shipment_schedule WHERE shipment_id = ${id}`);
+    await owner.$executeRawUnsafe(`DELETE FROM copy_document WHERE shipment_id = ${id}`);
     await owner.$executeRawUnsafe(`DELETE FROM shipment WHERE id = ${id}`);
   }
   for (const id of madeQuotations) {
@@ -672,6 +673,155 @@ describe('Agent HBL no — inbound only (owner request, 2026-12-01)', () => {
       .send({ ...header, agentHblNo: '' });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect(made.body.data.agentHblNo).toBeNull();
+  });
+});
+
+describe("an import's BL: the agent's HBL, or Skip BL (owner request, 2026-12-01)", () => {
+  const PDF = Buffer.from('%PDF-1.4\n%%EOF\n');
+
+  /** A booking advised and sent, with no Agent HBL typed yet. */
+  async function sentAdvise(label: string, containerNo: string, movement: 'AS_SOURCE' | 'INBOUND') {
+    const bk = await booking(label, movement);
+    await finalisedClp(bk.id, containerNo);
+    const pre = await as(token).get(`/api/tenant/documentation/bookings/${bk.id}/advise/prefill`);
+    expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+    const made = await as(token)
+      .post(`/api/tenant/documentation/bookings/${bk.id}/advise`)
+      .send({
+        carrierId: pre.body.data.carrierId,
+        transitType: pre.body.data.transitType,
+        polId: pre.body.data.polId,
+        podId: pre.body.data.podId,
+      });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const sent = await as(token)
+      .post(`/api/tenant/documentation/shipment-advise/${made.body.data.id}/send`)
+      .send({ to: [{ email: 'ops@customer.test' }] });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    return { ...bk, adviseId: made.body.data.id as string, houseBlNo: made.body.data.houseBlNo as string };
+  }
+
+  const statusOf = async (id: bigint) =>
+    (await owner.shipment.findFirstOrThrow({ where: { id }, select: { status: true } })).status;
+
+  async function blForm(id: bigint) {
+    const pre = await as(token).get(`/api/tenant/documentation/bookings/${id}/bl-draft/prefill`);
+    expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+    const body = {
+      shipperText: 'Shams Al Modhee General Trading LLC',
+      consigneeText: 'Sonali Bank PLC',
+      notifyText: 'JF Popular Food and Agro Ltd',
+      preCarriageByModeId: modeId.toString(),
+      placeOfReceipt: 'Algeciras',
+      polId: pre.body.data.polId,
+      podId: pre.body.data.podId,
+      originalBlCount: 3,
+    };
+    return { pre: pre.body.data, body };
+  }
+
+  const numbers = (adviseId: string, body: Record<string, unknown>) =>
+    as(token).patch(`/api/tenant/documentation/shipment-advise/${adviseId}/bill-numbers`).send(body);
+
+  it("drafts an import's BL under the agent's HBL, typed on the sent advise, and keeps it in step", async () => {
+    const imp = await sentAdvise('imp-bl', 'MSCU7654376', 'INBOUND');
+
+    // No Agent HBL yet: nothing to number the bill with.
+    const first = await blForm(imp.id);
+    expect(first.pre.blockedReason).toMatch(/Agent HBL no/);
+    const early = await as(token).post(`/api/tenant/documentation/bookings/${imp.id}/bl-draft`).send(first.body);
+    expect(early.status).toBe(409);
+    expect(early.body.error.code).toBe('NO_AGENT_HBL');
+
+    // Typed on the advise after it went out — no cancel and reissue.
+    const typed = await numbers(imp.adviseId, { mblNo: '279336406', agentHblNo: 'EM1FC-30840' });
+    expect(typed.status, JSON.stringify(typed.body)).toBe(200);
+    expect(typed.body.data).toMatchObject({ status: 'SENT', mblNo: '279336406', agentHblNo: 'EM1FC-30840' });
+
+    const ready = await blForm(imp.id);
+    expect(ready.pre).toMatchObject({ blNo: 'EM1FC-30840', blockedReason: null });
+    const bl = await as(token).post(`/api/tenant/documentation/bookings/${imp.id}/bl-draft`).send(ready.body);
+    expect(bl.status, JSON.stringify(bl.body)).toBe(201);
+    expect(bl.body.data).toMatchObject({ blNo: 'EM1FC-30840', mblNo: '279336406' });
+    expect(bl.body.data.blNo).not.toBe(imp.houseBlNo);
+
+    // Corrected while the BL is a draft: the bill follows the advise.
+    const fixed = await numbers(imp.adviseId, { mblNo: '279336406', agentHblNo: 'EM1FC-30841' });
+    expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+    const live = await as(token).get(`/api/tenant/documentation/bookings/${imp.id}/bl-draft`);
+    expect(live.body.data.blNo).toBe('EM1FC-30841');
+    // Never cleared from under the draft that carries it.
+    const cleared = await numbers(imp.adviseId, { mblNo: '279336406', agentHblNo: null });
+    expect(cleared.status).toBe(409);
+
+    // Once approved, the numbers are the document's.
+    const approved = await as(token).post(`/api/tenant/documentation/bl-drafts/${bl.body.data.id}/approve`).send({});
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    const late = await numbers(imp.adviseId, { mblNo: '279336499', agentHblNo: 'EM1FC-30841' });
+    expect(late.status).toBe(409);
+    expect(late.body.error.code).toBe('BL_DRAFT_SETTLED');
+  });
+
+  it("skips an import's BL with the agent's BL uploaded, and cancels the skip", async () => {
+    const imp = await sentAdvise('imp-skip', 'MSCU7654381', 'INBOUND');
+    const skipUrl = `/api/tenant/documentation/bookings/${imp.id}/bl-skip`;
+
+    // The upload is required: nothing on file, no skip.
+    const bare = await as(token).post(skipUrl).send({});
+    expect(bare.status).toBe(400);
+    expect(await statusOf(imp.id)).toBe('ADVISED');
+
+    const skipped = await as(token)
+      .post(skipUrl)
+      .attach('file', PDF, { filename: 'agent-bl.pdf', contentType: 'application/pdf' });
+    expect(skipped.status, JSON.stringify(skipped.body)).toBe(201);
+    expect(skipped.body.data.houseBl.fileName).toContain('agent-bl');
+    expect(await statusOf(imp.id)).toBe('BL_SKIPPED');
+    // Kept as Copy Doc Upload's House BL.
+    expect(await owner.copyDocument.count({ where: { shipmentId: imp.id, kind: 'HOUSE_BL', deletedAt: null } })).toBe(1);
+    const file = await as(token).get(`${skipUrl}/file`);
+    expect(file.status).toBe(200);
+
+    // Skipped: no BL is drafted, and the advise cannot be pulled from under it.
+    const form = await blForm(imp.id);
+    expect(form.pre.blockedReason).toMatch(/skipped/);
+    const draft = await as(token).post(`/api/tenant/documentation/bookings/${imp.id}/bl-draft`).send(form.body);
+    expect(draft.status).toBe(409);
+    expect(draft.body.error.code).toBe('BL_SKIPPED');
+    const pull = await as(token)
+      .post(`/api/tenant/documentation/shipment-advise/${imp.adviseId}/cancel`)
+      .send({ reason: 'Wrong vessel' });
+    expect(pull.status).toBe(409);
+    expect(pull.body.error.code).toBe('BL_SKIPPED');
+
+    // Cancelling the skip goes back to the advise; the agent's BL stays on file.
+    const undo = await as(token).post(`${skipUrl}/cancel`).send({});
+    expect(undo.status, JSON.stringify(undo.body)).toBe(200);
+    expect(await statusOf(imp.id)).toBe('ADVISED');
+    expect(undo.body.data.houseBl).not.toBeNull();
+
+    // Skipping again needs no second upload: the agent's BL is on file.
+    const again = await as(token).post(skipUrl).send({});
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(await statusOf(imp.id)).toBe('BL_SKIPPED');
+  });
+
+  it("refuses both on an export, whose BL and HBL are ours", async () => {
+    const exp = await sentAdvise('exp-skip', 'MSCU7654397', 'AS_SOURCE');
+
+    const skip = await as(token)
+      .post(`/api/tenant/documentation/bookings/${exp.id}/bl-skip`)
+      .attach('file', PDF, { filename: 'bl.pdf', contentType: 'application/pdf' });
+    expect(skip.status).toBe(409);
+    expect(skip.body.error.code).toBe('NOT_INBOUND');
+    expect(await statusOf(exp.id)).toBe('ADVISED');
+
+    const agent = await numbers(exp.adviseId, { agentHblNo: 'X-1' });
+    expect(agent.status).toBe(400);
+    // The carrier's MBL is still typed after sending, on an export too.
+    const mbl = await numbers(exp.adviseId, { mblNo: 'SITC26CTG0101' });
+    expect(mbl.status, JSON.stringify(mbl.body)).toBe(200);
+    expect(mbl.body.data.mblNo).toBe('SITC26CTG0101');
   });
 });
 

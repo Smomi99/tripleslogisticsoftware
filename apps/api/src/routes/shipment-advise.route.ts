@@ -8,6 +8,7 @@ import {
   type ShipmentAdvisePrefillDto,
   type ShipmentAdviseTotalsDto,
   shipmentAdviseAddBookingSchema,
+  shipmentAdviseBillNumbersSchema,
   shipmentAdviseCancelSchema,
   shipmentAdviseCreateSchema,
   shipmentAdviseHeaderSchema,
@@ -734,6 +735,74 @@ shipmentAdviseRouter.patch(
 );
 
 /**
+ * PATCH /shipment-advise/:id/bill-numbers — MBL No and Agent HBL No, on a
+ * draft or a sent advise (owner, 2026-12-01).
+ *
+ * The carrier's and the agent's numbers arrive when they arrive, often after
+ * the advise has gone, so these two alone may change on a sent advise; the rest
+ * of it still changes only by cancelling and reissuing it. A BL that has been
+ * approved is the document and its numbers are fixed with it — cancel it first.
+ * An import's BL still being drafted takes the new Agent HBL as its number.
+ */
+shipmentAdviseRouter.patch(
+  '/shipment-advise/:id/bill-numbers',
+  requirePermission(`${FEATURE}.EDIT`),
+  async (req, res) => {
+    const auth = req.auth!;
+    const id = parseId(req.params.id, 'advise');
+    const input = shipmentAdviseBillNumbersSchema.parse(req.body);
+
+    const data = await withTenant(auth.tenantId, async (db) => {
+      const row = await loadById(db, id);
+      if (row.status === 'CANCELLED') {
+        throw new HttpError(409, 'ADVISE_CANCELLED', `${row.code} was cancelled.`);
+      }
+      const movementType = row.shipment.quotation.movementType;
+      const agentHblNo = agentHblNoFor(movementType, input.agentHblNo);
+      const mblNo = input.mblNo?.trim() || null;
+      const changed =
+        mblNo !== (row.mblNo?.trim() || null) || agentHblNo !== (row.agentHblNo?.trim() || null);
+
+      const bill = await db.blDraft.findFirst({
+        where: { adviseId: id, deletedAt: null, status: { not: 'CANCELLED' } },
+        orderBy: { id: 'desc' },
+        select: { id: true, code: true, approvedAt: true, blNo: true },
+      });
+      if (bill !== null && changed) {
+        if (bill.approvedAt !== null) {
+          throw new HttpError(
+            409,
+            'BL_DRAFT_SETTLED',
+            `${bill.code} has been approved with these numbers. Cancel it before changing them.`,
+          );
+        }
+        if (movementType === 'INBOUND') {
+          if (agentHblNo === null) {
+            throw new HttpError(
+              409,
+              'BL_DRAFT_EXISTS',
+              `${bill.code} uses the Agent HBL no as its number. Cancel the BL draft before clearing it.`,
+            );
+          }
+          if (agentHblNo !== bill.blNo) {
+            await db.blDraft.update({ where: { id: bill.id }, data: { blNo: agentHblNo, updatedBy: auth.userId } });
+          }
+        }
+      }
+
+      await db.shipmentAdvise.update({
+        where: { id },
+        data: { mblNo, agentHblNo, updatedBy: auth.userId },
+      });
+      return loadLive(db, row.shipmentId);
+    });
+
+    const payload: ApiSuccess<ShipmentAdviseDto | null> = { success: true, data };
+    res.json(payload);
+  },
+);
+
+/**
  * POST /shipment-advise/:id/build — re-pull the grid from the CLP.
  *
  * Its own permission, not EDIT: this throws away whatever was corrected by
@@ -964,6 +1033,16 @@ shipmentAdviseRouter.post(
 
       // Read before cancelling: the cancel releases them (a trigger does it).
       const members = await adviseMembers(db, id);
+
+      // An import whose BL was skipped rests on this advise as a drafted one does.
+      const skipped = members.filter((m) => m.status === 'BL_SKIPPED');
+      if (skipped.length > 0) {
+        throw new HttpError(
+          409,
+          'BL_SKIPPED',
+          `${skipped.map((m) => m.code).join(', ')} skipped the BL for the agent's. Cancel the skip on the BL tab first.`,
+        );
+      }
 
       await db.shipmentAdvise.update({
         where: { id },

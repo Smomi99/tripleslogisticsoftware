@@ -4,6 +4,7 @@ import {
   type BlDraftContainerDto,
   type BlDraftDto,
   type BlDraftPrefillDto,
+  type ShipmentType,
 } from '@ff/shared';
 
 import { Prisma } from '../generated/prisma/client';
@@ -358,6 +359,12 @@ export async function containersForShipments(db: TenantDb, shipmentIds: bigint[]
   });
 }
 
+/** Why an import's bill cannot be drafted yet (owner, 2026-12-01), in the words every screen shows. */
+export function noAgentHblMessage(bookingNo: string, shipmentType: ShipmentType): string {
+  const [bill, house] = shipmentType === 'AIR' ? ['HAWB', 'HAWB'] : ['BL', 'HBL'];
+  return `${bookingNo} is an import: its ${bill} is the overseas agent's. Type the Agent ${house} no on its Shipment Advise first.`;
+}
+
 /**
  * What the form opens on before anything is typed (§2.4's `Pull`).
  *
@@ -370,7 +377,7 @@ export async function blDraftPrefill(
 ): Promise<BlDraftPrefillDto> {
   const requested = await db.shipment.findFirst({
     where: { id: shipmentId, deletedAt: null },
-    select: { id: true, code: true },
+    select: { id: true, code: true, status: true, quotation: { select: { movementType: true } } },
   });
   if (requested === null) throw HttpError.notFound('Booking not found.');
 
@@ -483,10 +490,17 @@ export async function blDraftPrefill(
   const onBoard =
     departed !== null ? day(departed.confirmedOn) : departure === null ? null : dayOf(departure);
 
+  // An import's bill is the overseas agent's (owner, 2026-12-01): its number is the advise's Agent HBL.
+  const inbound = requested.quotation.movementType === 'INBOUND';
+  const agentHblNo = live?.agentHblNo?.trim() || null;
   const blocked =
     advise === null
       ? `${requested.code} has no sent shipment advise yet. The ${isAir ? 'HAWB' : 'BL'} number is allocated there.`
-      : null;
+      : requested.status === 'BL_SKIPPED'
+        ? `${requested.code} skipped the ${isAir ? 'HAWB' : 'BL'} for the agent's. Cancel the skip to draft one.`
+        : inbound && agentHblNo === null
+          ? noAgentHblMessage(requested.code, shipment.shipmentType)
+          : null;
 
   const party = (name: string | null, address: string | null): string =>
     [name, address].filter((v) => (v ?? '').trim() !== '').join('\n');
@@ -496,7 +510,7 @@ export async function blDraftPrefill(
     bookingNo: shipment.code,
     bookingNos: members.length === 0 ? [requested.code] : members.map((m) => m.code),
     customerName: shipment.customer.name,
-    blNo: advise?.houseBlNo ?? '',
+    blNo: inbound ? (agentHblNo ?? '') : (advise?.houseBlNo ?? ''),
     mblNo: advise?.mblNo ?? null,
     manifestNo: null,
     shipperText: party(shipment.exporterName, shipment.exporterAddress),
