@@ -167,6 +167,12 @@ Agent HBL no (the IGM Update HBL when that is blank), `HBL Date` is the advise's
 advise's `MBL No` fills `MBL No`, dated with the same ETD as an outbound line's MBL is dated with
 its house bill. A draft advise's numbers wait until it is sent, as the debit note's import MBL does.
 
+The advise's ETD is also what **places every BB Report line in its period** (owner, 2026-12-01),
+outbound and inbound alike: the advise's ETD (an inbound booking's sent advise), else the booking's
+own ETD, else — with no ETD on record — the line's old date (Laden on Board, or the inbound arrival
+confirmation), so no line goes missing. Which bookings qualify does not change: an issued house bill
+outbound, a confirmed arrival inbound. An outbound HBL is still printed with its Laden on Board date.
+
 ### 2.3 BL Draft — Sea, staff (`BL Draft-outbound`)
 
 Title: *"BL draft ( Only for Outbound shipment-Sea)"*. B12: *"Internal Customer Service team will use"*.

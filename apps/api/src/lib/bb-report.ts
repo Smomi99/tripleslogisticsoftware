@@ -20,14 +20,18 @@ import type { TenantDb } from './tenant-client';
  * 97, 98 and 99), read from what is already on record. Nothing is stored.
  *
  * Which bookings are on it
- *   Outbound: every house bill BL Print issued and nobody cancelled, dated by
- *   its Laden on Board date (the date the bill is issued under; the day of
- *   issue when that is blank). One line per bill; a bill covering several
- *   bookings (CR-005) adds up all of them.
- *   Inbound: every booking whose arrival was confirmed (Depart / Arrive), dated
- *   by that confirmation. One line per booking. Its bill numbers are its sent
- *   Shipment Advise's: the Agent HBL No (the IGM Update HBL when that is
- *   blank) and the MBL No, both dated with the advise's ETD.
+ *   Outbound: every house bill BL Print issued and nobody cancelled. One line
+ *   per bill; a bill covering several bookings (CR-005) adds up all of them.
+ *   Inbound: every booking whose arrival was confirmed (Depart / Arrive). One
+ *   line per booking. Its bill numbers are its sent Shipment Advise's: the
+ *   Agent HBL No (the IGM Update HBL when that is blank) and the MBL No, both
+ *   dated with the advise's ETD.
+ *
+ * Which period a line falls in is its ETD (owner, 2026-12-01): the Shipment
+ * Advise's (an inbound booking's sent one), else the booking's own ETD. With
+ * neither on record it falls back to the date it used before, so no line goes
+ * missing: the bill's Laden on Board date (the day of issue when that is
+ * blank), or the inbound arrival confirmation. Lines are listed in ETD order.
  *   Cross-border bookings are on neither form.
  *
  * Prepaid or collect is the booking's TOS (`freightTermsOf`): collect goes to
@@ -52,6 +56,8 @@ const SHIPMENT_SELECT = {
   id: true,
   code: true,
   shipmentType: true,
+  /** The booking's ETD: the period's measure when its advise has none. */
+  etd: true,
   tos: { select: { code: true } },
   pol: { select: { name: true, country: true } },
   pod: { select: { name: true, country: true } },
@@ -124,6 +130,7 @@ const BILL_SELECT = {
   advise: {
     select: {
       mblNo: true,
+      etd: true,
       bookings: { where: { releasedAt: null }, select: { shipment: { select: SHIPMENT_SELECT } } },
     },
   },
@@ -241,8 +248,18 @@ interface Line {
   sortDate: string;
 }
 
-/** One outbound line per house bill. */
-function billLine(bill: BillRow, billDate: string, baseCode: string, owedAsOf: string, place: 'PORT' | 'COUNTRY'): Line {
+/**
+ * One outbound line per house bill. `billDate` is the date the bill is issued
+ * under, printed as the HBL Date; `etd` is the day it is measured by.
+ */
+function billLine(
+  bill: BillRow,
+  dates: { billDate: string; etd: string },
+  baseCode: string,
+  owedAsOf: string,
+  place: 'PORT' | 'COUNTRY',
+): Line {
+  const { billDate } = dates;
   const byId = new Map<bigint, ShipmentRow>([[bill.shipment.id, bill.shipment]]);
   for (const b of bill.advise.bookings) byId.set(b.shipment.id, b.shipment);
   const shipments = [...byId.values()];
@@ -258,7 +275,7 @@ function billLine(bill: BillRow, billDate: string, baseCode: string, owedAsOf: s
   return {
     terms: freightTermsOf(lead.tos?.code ?? null),
     shipmentIds: shipments.map((s) => s.id),
-    sortDate: billDate,
+    sortDate: dates.etd,
     row: {
       key: `bl-${bill.id}`,
       bookingNos: shipments.map((s) => s.code).sort(),
@@ -292,7 +309,6 @@ function billLine(bill: BillRow, billDate: string, baseCode: string, owedAsOf: s
  */
 function arrivalLine(shipment: ArrivalRow, baseCode: string, owedAsOf: string, dayOf: (d: Date) => string): Line {
   const money = moneyOf([shipment], baseCode, owedAsOf);
-  const arrived = shipment.milestones[0]?.confirmedOn;
   const advise = shipment.adviseBookings[0]?.advise ?? null;
   const etd = advise?.etd == null ? null : dayOf(advise.etd);
   const hblNo = advise?.agentHblNo?.trim() || shipment.igmUpdates[0]?.hblNo?.trim() || null;
@@ -300,7 +316,7 @@ function arrivalLine(shipment: ArrivalRow, baseCode: string, owedAsOf: string, d
   return {
     terms: freightTermsOf(shipment.tos?.code ?? null),
     shipmentIds: [shipment.id],
-    sortDate: arrived === undefined ? '' : isoDay(arrived),
+    sortDate: arrivalEtd(shipment, dayOf),
     row: {
       key: `bkg-${shipment.id}`,
       bookingNos: [shipment.code],
@@ -344,27 +360,42 @@ type DayRange = { gte?: Date; lte?: Date; lt?: Date };
 
 const utcDay = (day: string): Date => new Date(`${day}T00:00:00Z`);
 
-/** Issued, uncancelled outbound bills whose date falls in [from, to] (either end open). */
+/** Workspace days: [from, to], or every day before `before`. */
+type Period = { from?: string; to?: string; before?: string };
+
+/**
+ * A period as filters: `day` for a DATE column, `stamp` for a timestamp, whose
+ * day is the one it falls on in the workspace's zone.
+ */
+function windows(period: Period, zone: string): { day: DayRange; stamp: DayRange } {
+  const day: DayRange = {};
+  const stamp: DayRange = {};
+  if (period.from !== undefined) {
+    day.gte = utcDay(period.from);
+    stamp.gte = startOfDayIn(period.from, zone);
+  }
+  if (period.to !== undefined) {
+    day.lte = utcDay(period.to);
+    stamp.lt = startOfDayIn(nextDay(period.to), zone);
+  }
+  if (period.before !== undefined) {
+    day.lt = utcDay(period.before);
+    stamp.lt = startOfDayIn(period.before, zone);
+  }
+  return { day, stamp };
+}
+
+/**
+ * Issued, uncancelled outbound bills whose ETD falls in the period: the
+ * advise's, else the lead booking's, else the bill's own date (see the top).
+ */
 async function bills(
   db: TenantDb,
   zone: string,
-  range: { from?: string; to?: string; before?: string },
+  period: Period,
   prepaidOnly = false,
-): Promise<{ bill: BillRow; date: string }[]> {
-  const onBoard: DayRange = {};
-  const issued: DayRange = {};
-  if (range.from !== undefined) {
-    onBoard.gte = utcDay(range.from);
-    issued.gte = startOfDayIn(range.from, zone);
-  }
-  if (range.to !== undefined) {
-    onBoard.lte = utcDay(range.to);
-    issued.lt = startOfDayIn(nextDay(range.to), zone);
-  }
-  if (range.before !== undefined) {
-    onBoard.lt = utcDay(range.before);
-    issued.lt = startOfDayIn(range.before, zone);
-  }
+): Promise<{ bill: BillRow; billDate: string; etd: string }[]> {
+  const { day, stamp } = windows(period, zone);
   const rows = await db.blDraft.findMany({
     where: {
       deletedAt: null,
@@ -375,29 +406,63 @@ async function bills(
         // The lead booking's TOS decides the terms (billLine), so this is exact.
         ...(prepaidOnly ? { tos: { code: { notIn: [...FREIGHT_COLLECT_TOS] } } } : {}),
       },
-      OR: [{ ladenOnBoardDate: onBoard }, { ladenOnBoardDate: null, issuedAt: { not: null, ...issued } }],
+      OR: [
+        { advise: { etd: stamp } },
+        { advise: { etd: null }, shipment: { etd: day } },
+        {
+          advise: { etd: null },
+          shipment: { etd: null },
+          OR: [{ ladenOnBoardDate: day }, { ladenOnBoardDate: null, issuedAt: stamp }],
+        },
+      ],
     },
     select: BILL_SELECT,
   });
   const dayOf = dayIn(zone);
-  return rows.map((bill) => ({
-    bill,
-    date: bill.ladenOnBoardDate !== null ? isoDay(bill.ladenOnBoardDate) : dayOf(bill.issuedAt!),
-  }));
+  return rows.map((bill) => {
+    const billDate = bill.ladenOnBoardDate !== null ? isoDay(bill.ladenOnBoardDate) : dayOf(bill.issuedAt!);
+    const etd =
+      bill.advise.etd !== null
+        ? dayOf(bill.advise.etd)
+        : bill.shipment.etd !== null
+          ? isoDay(bill.shipment.etd)
+          : billDate;
+    return { bill, billDate, etd };
+  });
 }
 
-/** Live inbound bookings whose arrival was confirmed within the range. */
+/** The sent advise an inbound booking's numbers and ETD are read from (ARRIVAL_SELECT). */
+const SENT_ADVISE = { releasedAt: null, deletedAt: null, advise: { status: 'SENT' as const, deletedAt: null } };
+
+/** The day an inbound booking is measured by: the sent advise's ETD, the booking's, or its arrival. */
+function arrivalEtd(shipment: ArrivalRow, dayOf: (d: Date) => string): string {
+  const adviseEtd = shipment.adviseBookings[0]?.advise.etd ?? null;
+  if (adviseEtd !== null) return dayOf(adviseEtd);
+  if (shipment.etd !== null) return isoDay(shipment.etd);
+  const arrived = shipment.milestones[0]?.confirmedOn;
+  return arrived === undefined ? '' : isoDay(arrived);
+}
+
+/** Live inbound bookings that have arrived, whose ETD falls in the period (see the top). */
 async function arrivals(
   db: TenantDb,
-  range: { gte?: Date; lte?: Date; lt?: Date },
+  zone: string,
+  period: Period,
   onlyWithAgentCost = false,
 ): Promise<ArrivalRow[]> {
+  const { day, stamp } = windows(period, zone);
+  const noAdviseEtd = { adviseBookings: { none: { ...SENT_ADVISE, advise: { ...SENT_ADVISE.advise, etd: { not: null } } } } };
   return db.shipment.findMany({
     where: {
       deletedAt: null,
       status: { not: 'CANCELLED' },
       quotation: { movementType: 'INBOUND' },
-      milestones: { some: { kind: 'ARRIVED', deletedAt: null, confirmedOn: range } },
+      milestones: { some: { kind: 'ARRIVED', deletedAt: null } },
+      OR: [
+        { adviseBookings: { some: { ...SENT_ADVISE, advise: { ...SENT_ADVISE.advise, etd: stamp } } } },
+        { ...noAdviseEtd, etd: day },
+        { ...noAdviseEtd, etd: null, milestones: { some: { kind: 'ARRIVED', deletedAt: null, confirmedOn: day } } },
+      ],
       ...(onlyWithAgentCost
         ? {
             debitInvoices: {
@@ -439,36 +504,36 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
 
   const unclassifiedRows: BbUnclassifiedDto[] = [];
 
-  // Outbound bills in the period: collect to 97, prepaid to 99 §1.
+  // Outbound bills with their ETD in the period: collect to 97, prepaid to 99 §1.
   const outbound97: Line[] = [];
   const outbound99: Line[] = [];
-  for (const { bill, date } of await bills(db, zone, { from, to })) {
+  for (const { bill, ...dates } of await bills(db, zone, { from, to })) {
     const terms = freightTermsOf(bill.shipment.tos?.code ?? null);
-    const line = billLine(bill, date, baseCode, to, terms === 'PREPAID' ? 'COUNTRY' : 'PORT');
+    const line = billLine(bill, dates, baseCode, to, terms === 'PREPAID' ? 'COUNTRY' : 'PORT');
     if (line.terms === 'COLLECT') outbound97.push(line);
     else if (line.terms === 'PREPAID') outbound99.push(line);
     else unclassifiedRows.push(unclassified(line, 'OUTBOUND'));
   }
 
-  // 99's opening balance: still owed to agents on earlier prepaid bills as the period opened.
+  // 99's opening balance: still owed to agents on prepaid bills with an earlier ETD, as the period opened.
   const earlierPrepaid: BbAmountDto[][] = [];
-  for (const { bill, date } of await bills(db, zone, { before: from }, true)) {
-    const line = billLine(bill, date, baseCode, opening, 'COUNTRY');
+  for (const { bill, ...dates } of await bills(db, zone, { before: from }, true)) {
+    const line = billLine(bill, dates, baseCode, opening, 'COUNTRY');
     if (line.terms === 'PREPAID') earlierPrepaid.push(line.row.agentOutstandingFc);
   }
 
-  // Inbound arrivals in the period: collect to 98 Part B, prepaid to 99 §2.
+  // Inbound arrivals with their ETD in the period: collect to 98 Part B, prepaid to 99 §2.
   const inbound98: Line[] = [];
   const inbound99: Line[] = [];
-  for (const shipment of await arrivals(db, { gte: utcDay(from), lte: utcDay(to) })) {
+  for (const shipment of await arrivals(db, zone, { from, to })) {
     const line = arrivalLine(shipment, baseCode, to, dayOf);
     if (line.terms === 'COLLECT') inbound98.push(line);
     else if (line.terms === 'PREPAID') inbound99.push(line);
     else unclassifiedRows.push(unclassified(line, 'INBOUND'));
   }
 
-  // 98 Part A: earlier collect arrivals with something still owed to the agent at the period's end.
-  const outstanding98 = (await arrivals(db, { lt: utcDay(from) }, true))
+  // 98 Part A: collect arrivals with an earlier ETD, still owing the agent at the period's end.
+  const outstanding98 = (await arrivals(db, zone, { before: from }, true))
     .map((s) => arrivalLine(s, baseCode, to, dayOf))
     .filter((l) => l.terms === 'COLLECT' && l.row.agentOutstandingFc.length > 0);
 

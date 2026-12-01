@@ -210,7 +210,7 @@ function Appex97({ report }: { report: BbReportDto }) {
         <StatementTable
           columns={columns}
           rows={report.appex97.shipments}
-          empty="No collect house bills were issued in this period."
+          empty="No collect house bill has its ETD in this period."
         />
       </Section>
       <Section title="2. Payments repatriated during the period">
@@ -259,7 +259,7 @@ function Appex98({ report }: { report: BbReportDto }) {
         <StatementTable
           columns={line((r) => r.agentFc)}
           rows={report.appex98.shipments}
-          empty="No inbound collect booking was confirmed as arrived in this period."
+          empty="No arrived inbound collect booking has its ETD in this period."
         />
       </Section>
       <Section title="2. Payments made during the period">
@@ -288,7 +288,7 @@ function Appex99({ report }: { report: BbReportDto }) {
         <StatementTable
           columns={outbound}
           rows={data.outbound}
-          empty="No prepaid house bills were issued in this period."
+          empty="No prepaid house bill has its ETD in this period."
           footer={
             <tfoot>
               <TotalRow label="Total" span={span} value={fc(data.outboundTotal)} />
@@ -299,7 +299,7 @@ function Appex99({ report }: { report: BbReportDto }) {
         />
       </Section>
       <Section title="2. Inbound shipments, prepaid">
-        <StatementTable columns={inbound} rows={data.inbound} empty="No inbound prepaid booking was confirmed as arrived in this period." />
+        <StatementTable columns={inbound} rows={data.inbound} empty="No arrived inbound prepaid booking has its ETD in this period." />
       </Section>
       <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-card border border-line bg-surface px-4 py-3 text-body shadow-manifest">
         <span>
@@ -568,10 +568,15 @@ export default function BbReportPage() {
                 collect (forms 97 and 98); every other term is prepaid (form 99).
               </li>
               <li>
-                Outbound: one line per house bill issued on BL Print and not cancelled, dated by its Laden on Board date.
-                Inbound: one line per booking whose arrival was confirmed, dated by that confirmation. Its HBL No is the
-                Agent HBL no on the booking&apos;s sent Shipment Advise (the IGM Update HBL when that is blank), its MBL No
-                is the advise&apos;s, and both are dated with the advise&apos;s ETD.
+                Outbound: one line per house bill issued on BL Print and not cancelled, its HBL dated by its Laden on Board
+                date. Inbound: one line per booking whose arrival was confirmed. Its HBL No is the Agent HBL no on the
+                booking&apos;s sent Shipment Advise (the IGM Update HBL when that is blank), its MBL No is the
+                advise&apos;s, and both are dated with the advise&apos;s ETD.
+              </li>
+              <li>
+                A line is in the period when its ETD is: the Shipment Advise&apos;s ETD, or the booking&apos;s ETD when the
+                advise has none. A line with no ETD on record goes by its Laden on Board date (outbound) or its arrival
+                confirmation (inbound). Lines are listed in ETD order.
               </li>
               <li>
                 Money comes from the booking&apos;s issued debit invoices. Carrier cost blocks are the charges paid to

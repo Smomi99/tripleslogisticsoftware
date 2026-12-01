@@ -159,7 +159,7 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
   const inboundQuote = await quotationFor(2, 'INBOUND');
 
   let n = 0;
-  const booking = async (movement: 'OUTBOUND' | 'INBOUND', tosId: bigint | null) => {
+  const booking = async (movement: 'OUTBOUND' | 'INBOUND', tosId: bigint | null, etd?: string) => {
     n += 1;
     const [polId, podId] = movement === 'OUTBOUND' ? [ctg, koper] : [shanghai, ctg];
     return owner.shipment.create({
@@ -167,6 +167,7 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
         tenantId, code: `BKG-2026-7${tag}${String(n).padStart(2, '0')}`, seriesYear: 2026,
         quotationId: movement === 'OUTBOUND' ? outboundQuote : inboundQuote, shipmentType: 'SEA', customerId: customer.id,
         carrierId: carrier.id, polId, podId, loadingType: 'FCL', tosId, status: 'BL_ISSUED',
+        etd: etd === undefined ? null : at(etd),
       },
       select: { id: true, code: true },
     });
@@ -242,8 +243,8 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
 
   const hbl: Record<string, string> = {};
   let sa = 0;
-  /** Advised, drafted and (unless told otherwise) issued, on board `date`. */
-  const bill = async (shipment: { id: bigint }, key: string, date: string, issued = true) => {
+  /** Advised (with an ETD when given), drafted and (unless told otherwise) issued, on board `date`. */
+  const bill = async (shipment: { id: bigint }, key: string, date: string, issued = true, adviseEtd?: string) => {
     sa += 1;
     const houseBlNo = `TSLHBL${tag}${String(sa).padStart(3, '0')}`;
     hbl[key] = houseBlNo;
@@ -251,6 +252,7 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
       data: {
         tenantId, code: `SA-2026-7${tag}${String(sa).padStart(2, '0')}`, seriesYear: 2026, shipmentId: shipment.id, carrierId: carrier.id,
         transitType: 'DIRECT', polId: ctg, podId: koper, houseBlNo, mblNo: `MBL${tag}${sa}`, status: 'DRAFT',
+        etd: adviseEtd === undefined ? null : new Date(adviseEtd),
       },
       select: { id: true },
     });
@@ -324,6 +326,14 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     await bill(await booking('OUTBOUND', fob), 'unissued', '2026-10-24', false);
     await bill(await booking('OUTBOUND', fob), 'november', '2026-11-02');
 
+    // Placed by ETD (owner, 2026-12-01), whatever the bill's own date.
+    // 29 Sep 20:00 UTC is 30 Sep in Dhaka: September, though on board 2 Oct.
+    await bill(await booking('OUTBOUND', fob), 'etdSeptember', '2026-10-02', true, '2026-09-29T20:00:00.000Z');
+    // No ETD on the advise: the booking's, 28 Sep.
+    await bill(await booking('OUTBOUND', fob, '2026-09-28'), 'bookingEtdSeptember', '2026-10-03');
+    // 30 Sep 19:00 UTC is 1 Oct in Dhaka: October, though on board 30 Sep.
+    await bill(await booking('OUTBOUND', fob), 'etdOctober', '2026-09-30', true, '2026-09-30T19:00:00.000Z');
+
     // 98: inbound, collect — this month and an earlier one still owed.
     const collectIn = await booking('INBOUND', fob);
     await arrived(collectIn, '2026-10-18', `DKS${tag}2610`);
@@ -346,6 +356,13 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     await arrived(prepaidIn, '2026-10-12', `SF${tag}26003`);
     // ETD 3 Oct 20:30 UTC is 4 Oct in Dhaka: the date is the workspace's day.
     await importAdvise(prepaidIn, `AGT${tag}99`, '2026-10-03T20:30:00.000Z');
+
+    // Arrived in October, but sailed in September: on September's 98.
+    const sailedSep = await booking('INBOUND', fob);
+    await arrived(sailedSep, '2026-10-08', `DKS${tag}2509`);
+    await importAdvise(sailedSep, `AGT${tag}SEP`, '2026-09-25T04:00:00.000Z');
+    // No advise: the booking's own ETD.
+    await arrived(await booking('INBOUND', fob, '2026-09-27'), '2026-10-09', `DKS${tag}2709`);
     await invoice(prepaidIn.id, BDT('15000'), { carrierUsd: '50' });
   }
 
@@ -382,8 +399,9 @@ describe('BB Report', () => {
     const res = await api(A.viewToken, A.slug)(OCTOBER);
     expect(res.status).toBe(200);
     const rows = res.body.data.appex97.shipments;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
+    // In ETD order: etdOctober sailed 1 Oct; collect has no ETD and goes by its 22 Oct.
+    expect(rows.map((r: { hblNo: string }) => r.hblNo)).toEqual([A.hbl['etdOctober'], A.hbl['collect']]);
+    expect(rows[1]).toMatchObject({
       counterpart: 'TPG EXPRESS BA',
       mblNo: 'MBLBA1',
       mblDate: '2026-10-22',
@@ -455,6 +473,23 @@ describe('BB Report', () => {
       paidFc: { currencyCode: 'USD', amount: '300.00' },
       agentOutstandingFc: usd('400.00'),
     });
+  });
+
+  it("places each line by its ETD: the advise's, else the booking's, else its own date (owner, 2026-12-01)", async () => {
+    const sept = (await api(A.viewToken, A.slug)('?from=2026-09-01&to=2026-09-30')).body.data;
+    expect(sept.appex97.shipments.map((r: { hblNo: string }) => r.hblNo)).toEqual([
+      A.hbl['bookingEtdSeptember'],
+      A.hbl['etdSeptember'],
+    ]);
+    // The ETD only places the line: an outbound HBL is still dated on board.
+    expect(sept.appex97.shipments[1]).toMatchObject({ hblDate: '2026-10-02' });
+    expect(sept.appex98.shipments.map((r: { hblNo: string }) => r.hblNo)).toEqual(['AGTBASEP', 'DKSBA2709']);
+    expect(sept.appex98.shipments[0]).toMatchObject({ hblDate: '2026-09-25', mblDate: '2026-09-25' });
+
+    const oct = JSON.stringify((await api(A.viewToken, A.slug)(OCTOBER)).body.data);
+    for (const hbl of [A.hbl['etdSeptember'], A.hbl['bookingEtdSeptember'], 'AGTBASEP', 'DKSBA2709']) {
+      expect(oct).not.toContain(hbl);
+    }
   });
 
   it('lists a booking with no TOS instead of guessing, and leaves out unissued and later bills', async () => {
