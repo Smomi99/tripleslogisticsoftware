@@ -168,6 +168,12 @@ Agent HBL no (the IGM Update HBL when that is blank), `HBL Date` is the advise's
 advise's `MBL No` fills `MBL No`, dated with the same ETD as an outbound line's MBL is dated with
 its house bill. A draft advise's numbers wait until it is sent, as the debit note's import MBL does.
 
+**Debit note** (owner, 2026-12-01) reads it the same way: on an import the printed `HBL No`
+(air: `HAWB No`) is the sent advise's Agent HBL no, never our generated house bill number, and
+the line is left off until the Agent HBL is typed. The debit invoice **screen** shows `HBL No` and
+`MBL No` (air: `HAWB No` / `MAWB No`) from the same lookup, so the two cannot disagree; the screen
+shows a dash where the print leaves a line off.
+
 The advise's ETD is also what **places every BB Report line in its period** (owner, 2026-12-01),
 outbound and inbound alike: the advise's ETD (an inbound booking's sent advise), else the booking's
 own ETD, else — with no ETD on record — the line's old date (Laden on Board, or the inbound arrival

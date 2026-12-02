@@ -1075,6 +1075,51 @@ describe('the bill numbers on the debit note (owner, 2026-11-29)', () => {
     expect(text).toContain('MBL NO');
     expect(text).toContain('OCEAN-A-77');
   });
+
+  it('names an import’s Agent HBL — never our house bill — on the print and on the screen (owner, 2026-12-01)', async () => {
+    const invoice = await owner.debitInvoice.findFirstOrThrow({
+      where: { tenantId: A.tenantId, shipmentId: A.shipmentId },
+      select: { id: true },
+    });
+    const advise = await owner.shipmentAdvise.findFirstOrThrow({
+      where: { tenantId: A.tenantId, shipmentId: A.shipmentId },
+      select: { id: true },
+    });
+    const view = async () =>
+      (await asA().get(`/debit-invoices/${invoice.id}`)).body.data.references as {
+        houseBillNo: string | null;
+        masterBillNo: string | null;
+      };
+
+    // The advise from the test above is SENT and carries our house bill number.
+    // An export's screen shows both numbers, as the print does.
+    expect(await view()).toEqual({ houseBillNo: 'TSLHBL-A-0001', masterBillNo: 'OCEAN-A-77' });
+
+    const booking = await owner.shipment.findUniqueOrThrow({
+      where: { id: A.shipmentId },
+      select: { quotationId: true },
+    });
+    await owner.quotation.update({ where: { id: booking.quotationId }, data: { movementType: 'INBOUND' } });
+    try {
+      // An import with no Agent HBL typed yet: our own number must not stand in.
+      expect(await view()).toEqual({ houseBillNo: null, masterBillNo: 'OCEAN-A-77' });
+      const before = await pdfText(invoice.id);
+      expect(before).not.toContain('TSLHBL-A-0001');
+      expect(before).not.toContain('HBL NO');
+      expect(before).toContain('OCEAN-A-77');
+
+      await owner.shipmentAdvise.update({ where: { id: advise.id }, data: { agentHblNo: 'AGENT-HBL-5521' } });
+
+      expect(await view()).toEqual({ houseBillNo: 'AGENT-HBL-5521', masterBillNo: 'OCEAN-A-77' });
+      const after = await pdfText(invoice.id);
+      expect(after).toContain('HBL NO');
+      expect(after).toContain('AGENT-HBL-5521');
+      expect(after).not.toContain('TSLHBL-A-0001');
+      expect(after).toContain('OCEAN-A-77');
+    } finally {
+      await owner.quotation.update({ where: { id: booking.quotationId }, data: { movementType: 'OUTBOUND' } });
+    }
+  });
 });
 
 describe('From / To on the debit and credit invoice lists (owner, 2026-11-30)', () => {

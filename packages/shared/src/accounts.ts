@@ -491,6 +491,17 @@ export interface DebitInvoiceBookingDto {
   requiredContainer: string;
 }
 
+/**
+ * The bill numbers the invoice's booking is shipped under, as the printed note
+ * names them (owner, 2026-12-01): HBL and MBL — HAWB and MAWB on air. On an
+ * import the HBL is the overseas agent's. Each is null until the booking's
+ * advise has been sent with that number on it.
+ */
+export interface DebitInvoiceReferencesDto {
+  houseBillNo: string | null;
+  masterBillNo: string | null;
+}
+
 export interface DebitInvoiceDto {
   id: string;
   code: string;
@@ -500,6 +511,8 @@ export interface DebitInvoiceDto {
   displayStatus: DebitInvoiceDisplayStatus;
 
   booking: DebitInvoiceBookingDto | null;
+  /** Null when the invoice has no booking. */
+  references: DebitInvoiceReferencesDto | null;
   customerId: string;
   customerName: string;
 

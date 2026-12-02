@@ -49,6 +49,7 @@ import {
   BANK_ACCOUNT_SELECT,
   bankAccountDto,
   BOOKING_SELECT,
+  type BookingRow,
   cancellable,
   costEditable,
   currencyOf,
@@ -141,11 +142,46 @@ async function requireBase(db: TenantDb, tenantId: bigint): Promise<BaseCurrency
   return base;
 }
 
+/**
+ * The bill and box numbers a booking's debit note names — one lookup for the
+ * printed page and the screen, so the two cannot disagree. Null when the
+ * invoice has no booking (an OTHER invoice).
+ *
+ * The container numbers cost a query of their own, so the screen, which does
+ * not show them, leaves them out.
+ */
+async function bookingReferences(
+  db: TenantDb,
+  b: BookingRow | null,
+  opts: { withContainers: boolean },
+): Promise<ReturnType<typeof shipmentReferences> | null> {
+  if (b === null) return null;
+  const isAir = b.shipmentType === 'AIR';
+  const [advise, containers] = await Promise.all([
+    liveAdviseOf(db, b.id, 'SENT'),
+    opts.withContainers && !isAir ? containersForShipments(db, [b.id]) : [],
+  ]);
+  return shipmentReferences({
+    inbound: b.quotation.movementType === 'INBOUND',
+    isAir,
+    advise,
+    containerNos: containers.map((c) => c.containerNo),
+  });
+}
+
 async function dtoFor(db: TenantDb, auth: Auth, id: bigint): Promise<DebitInvoiceDto> {
-  const [row, base] = await Promise.all([loadInvoice(db, id), baseCurrency(db, auth.tenantId)]);
+  const row = await loadInvoice(db, id);
+  const [base, refs] = await Promise.all([
+    baseCurrency(db, auth.tenantId),
+    bookingReferences(db, row.shipment, { withContainers: false }),
+  ]);
   return invoiceDto(
     row,
-    { canViewBuyPrice: canViewBuyPrice(auth), baseCurrencyCode: base === null ? '' : isoOf(base) },
+    {
+      canViewBuyPrice: canViewBuyPrice(auth),
+      baseCurrencyCode: base === null ? '' : isoOf(base),
+      references: refs === null ? null : { houseBillNo: refs.houseBillNo, masterBillNo: refs.masterBillNo },
+    },
     displayNameFromKey,
   );
 }
@@ -676,22 +712,12 @@ export async function invoiceDocument(
 ): Promise<{ pdf: Buffer; filename: string }> {
   const b = row.shipment;
   const isAir = b?.shipmentType === 'AIR';
-  const [letterhead, logo, base, advise, containers] = await Promise.all([
+  const [letterhead, logo, base, refs] = await Promise.all([
     letterheadOf(db, tenantId),
     logoOf(db, tenantId),
     baseCurrency(db, tenantId),
-    b === null ? null : liveAdviseOf(db, b.id, 'SENT'),
-    b === null || isAir ? [] : containersForShipments(db, [b.id]),
+    bookingReferences(db, b, { withContainers: true }),
   ]);
-  const refs =
-    b === null
-      ? null
-      : shipmentReferences({
-          inbound: b.quotation.movementType === 'INBOUND',
-          isAir,
-          advise,
-          containerNos: containers.map((c) => c.containerNo),
-        });
 
   const isBase = base !== null && row.currencyId === base.id;
   const pdf = await renderDebitInvoicePdf({

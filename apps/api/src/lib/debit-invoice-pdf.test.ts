@@ -5,11 +5,13 @@ import { extractPdfText } from './pdf-text';
 
 /**
  * The bill and box numbers on the debit note (owner, 2026-11-29): export
- * names the HBL, MBL and container numbers; import the MBL and container
- * numbers. Each "if available" — one not on record is left off the page.
+ * names the HBL, MBL and container numbers; import the same, with the HBL
+ * being the overseas agent's (owner, 2026-12-01). Each "if available" — one
+ * not on record is left off the page.
  */
 
-const advise = { houseBlNo: 'TSLHBL2611190025', mblNo: 'SITC26TJCTG0412' };
+const advise = { houseBlNo: 'TSLHBL2611190025', mblNo: 'SITC26TJCTG0412', agentHblNo: null };
+const importAdvise = { ...advise, agentHblNo: 'AGT-HBL-88231' };
 const boxes = ['SITU9130071', 'SITU9130086', null, '  '];
 
 describe('which numbers the debit note names', () => {
@@ -21,11 +23,31 @@ describe('which numbers the debit note names', () => {
     });
   });
 
-  it('leaves the house bill off an import', () => {
-    expect(shipmentReferences({ inbound: true, isAir: false, advise, containerNos: boxes })).toEqual({
-      houseBillNo: null,
+  it('names the agent’s HBL on an import, never our own house bill number', () => {
+    expect(shipmentReferences({ inbound: true, isAir: false, advise: importAdvise, containerNos: boxes })).toEqual({
+      houseBillNo: 'AGT-HBL-88231',
       masterBillNo: 'SITC26TJCTG0412',
       containerNos: ['SITU9130071', 'SITU9130086'],
+    });
+  });
+
+  it('leaves the house bill off an import until the Agent HBL is typed', () => {
+    expect(shipmentReferences({ inbound: true, isAir: false, advise, containerNos: boxes }).houseBillNo).toBeNull();
+    expect(
+      shipmentReferences({
+        inbound: true,
+        isAir: false,
+        advise: { ...advise, agentHblNo: '  ' },
+        containerNos: boxes,
+      }).houseBillNo,
+    ).toBeNull();
+  });
+
+  it('names the agent’s HAWB and the MAWB on an air import', () => {
+    expect(shipmentReferences({ inbound: true, isAir: true, advise: importAdvise, containerNos: [] })).toEqual({
+      houseBillNo: 'AGT-HBL-88231',
+      masterBillNo: 'SITC26TJCTG0412',
+      containerNos: [],
     });
   });
 
@@ -45,7 +67,7 @@ describe('which numbers the debit note names', () => {
     const refs = shipmentReferences({
       inbound: false,
       isAir: false,
-      advise: { houseBlNo: 'TSLHBL1', mblNo: '  ' },
+      advise: { houseBlNo: 'TSLHBL1', mblNo: '  ', agentHblNo: null },
       containerNos: ['SITU9130071', 'SITU9130071'],
     });
     expect(refs.masterBillNo).toBeNull();

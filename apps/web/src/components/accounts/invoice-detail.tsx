@@ -293,6 +293,13 @@ function DebitInvoiceBody({ invoice }: { invoice: DebitInvoiceDto }) {
             <Fact label={isAir ? 'Airlines' : 'Carrier'}>{booking.carrierName}</Fact>
             <Fact label="Commodity">{booking.commodity}</Fact>
             <Fact label="Required Container">{booking.requiredContainer}</Fact>
+            {/* The bill numbers the printed note names; an import's HBL is the agent's. */}
+            <Fact label={isAir ? 'HAWB No' : 'HBL No'}>
+              {invoice.references?.houseBillNo == null ? null : <Mono>{invoice.references.houseBillNo}</Mono>}
+            </Fact>
+            <Fact label={isAir ? 'MAWB No' : 'MBL No'}>
+              {invoice.references?.masterBillNo == null ? null : <Mono>{invoice.references.masterBillNo}</Mono>}
+            </Fact>
           </>
         )}
         {/* "Select Bank" (client, 2026-11-09): the account the invoice prints. */}

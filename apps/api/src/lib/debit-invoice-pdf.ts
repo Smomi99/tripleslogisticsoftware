@@ -95,8 +95,9 @@ export interface DebitInvoicePdfInput {
  * Which bill and box numbers the debit note names (owner, 2026-11-29):
  *
  * - export: HBL, MBL and container numbers;
- * - import: MBL and container numbers — the house bill is the overseas
- *   agent's, not ours.
+ * - import: HBL, MBL and container numbers — but the HBL is the overseas
+ *   agent's (the advise's Agent HBL No, owner 2026-12-01), never our own
+ *   generated house bill number.
  *
  * Cross-border travels the export path (shipping order, VGM, BL) and reads as
  * export. Air has a HAWB and MAWB in their place and no containers.
@@ -108,7 +109,7 @@ export interface DebitInvoicePdfInput {
 export function shipmentReferences(args: {
   inbound: boolean;
   isAir: boolean;
-  advise: { houseBlNo: string; mblNo: string | null } | null;
+  advise: { houseBlNo: string; mblNo: string | null; agentHblNo: string | null } | null;
   containerNos: readonly (string | null)[];
 }): { houseBillNo: string | null; masterBillNo: string | null; containerNos: string[] } {
   const clean = (value: string | null | undefined): string | null => {
@@ -119,7 +120,9 @@ export function shipmentReferences(args: {
     ? []
     : args.containerNos.map(clean).filter((no): no is string => no !== null);
   return {
-    houseBillNo: args.inbound ? null : clean(args.advise?.houseBlNo),
+    // An import's house bill is the agent's: our own number is never printed
+    // on it, so an Agent HBL not yet typed leaves the line off.
+    houseBillNo: clean(args.inbound ? args.advise?.agentHblNo : args.advise?.houseBlNo),
     masterBillNo: clean(args.advise?.mblNo),
     containerNos: [...new Set(containers)],
   };

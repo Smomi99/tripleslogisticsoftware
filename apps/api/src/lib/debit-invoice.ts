@@ -2,6 +2,7 @@ import {
   BANK_CHARGE_ACCOUNT_KEY,
   type DebitInvoiceBankAccountDto,
   type DebitInvoiceBookingDto,
+  type DebitInvoiceReferencesDto,
   type DebitInvoiceCostDto,
   type DebitInvoiceDto,
   type DebitInvoiceLineDto,
@@ -408,7 +409,12 @@ function partyOf(cost: InvoiceRow['costs'][number]): { id: bigint | null; name: 
 
 export function invoiceDto(
   row: InvoiceRow,
-  ctx: { canViewBuyPrice: boolean; baseCurrencyCode: string },
+  ctx: {
+    canViewBuyPrice: boolean;
+    baseCurrencyCode: string;
+    /** The sent advise's bill numbers; null when the invoice has no booking. */
+    references: DebitInvoiceReferencesDto | null;
+  },
   displayName: (key: string) => string,
 ): DebitInvoiceDto {
   const rate = row.conversionRate;
@@ -454,6 +460,7 @@ export function invoiceDto(
     paymentStatus: payment.status,
     displayStatus: debitInvoiceDisplayStatus(row.status, payment.status),
     booking,
+    references: booking === null ? null : ctx.references,
     customerId: row.customerId.toString(),
     customerName: row.customer.name,
     invoiceDate: day(row.invoiceDate) ?? '',
