@@ -38,9 +38,14 @@ interface SessionValue {
   /**
    * Multipart upload. Cannot go through apiRequest, which serialises JSON —
    * but it must still carry the bearer token and the same refresh-and-retry,
-   * which is why it lives here rather than in the calling screen.
+   * which is why it lives here rather than in the calling screen. An empty
+   * list sends the fields alone, for a form whose files are optional.
    */
-  authorizedUpload: <T>(path: string, file: File, fields?: Record<string, string>) => Promise<T>;
+  authorizedUpload: <T>(
+    path: string,
+    file: File | readonly File[],
+    fields?: Record<string, string>,
+  ) => Promise<T>;
   /**
    * A bearer-authenticated image, as a URL an <img> can use.
    *
@@ -168,10 +173,15 @@ export function SessionProvider({
   );
 
   const authorizedUpload = useCallback(
-    async <T,>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> =>
+    async <T,>(
+      path: string,
+      file: File | readonly File[],
+      fields: Record<string, string> = {},
+    ): Promise<T> =>
       withRefresh(async (token) => {
         const body = new FormData();
-        body.append('file', file);
+        // Several files share the one field name, which is how multer takes them.
+        for (const each of file instanceof File ? [file] : file) body.append('file', each);
         // Alongside the file: a signature logo arrives with its alt text and
         // the height it should be sent at.
         for (const [key, value] of Object.entries(fields)) body.append(key, value);

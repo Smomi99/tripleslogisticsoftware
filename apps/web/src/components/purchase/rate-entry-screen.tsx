@@ -2,23 +2,36 @@
 
 import {
   type ApiMeta,
+  carryRateEdits,
+  type CostHeadDto,
   DEFAULT_PAGE_SIZE,
   type FreightRateDto,
-  type LocalChargeInput,
+  type InquiryReadNewPortDto,
   type LookupOption,
+  type PortDto,
+  portLabel,
   PROFIT_TYPES,
   PROFIT_TYPE_LABEL,
   PURCHASE_SOURCE_LABEL,
   PURCHASE_SOURCE_TYPES,
   type PurchaseSourceType,
+  RATE_READ_TEXT_MAX,
+  type RateChargeChoice,
+  type RateDraftFields,
   type RateMode,
+  type RateReadResultDto,
   RATE_STATUS_LABEL,
   purchasePrice,
+  settleRateCharge,
+  withSellerFromCarrier,
 } from '@ff/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { MessageReader } from '@/components/ai/message-reader';
+import { PortQuickAdd } from '@/components/sales/port-quick-add';
 import { Button } from '@/components/ui/button';
+import { controlClasses } from '@/components/ui/control';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input, Select } from '@/components/ui/field';
 import { MultiSelect } from '@/components/ui/multi-select';
@@ -38,6 +51,7 @@ import { useIsPhone } from '@/lib/use-media-query';
 import { cn } from '@/lib/utils';
 
 import { LocalChargePanel } from './local-charge-panel';
+import { type OfferFlow, offerLane, RateAiPanel, readyRates } from './rate-ai';
 import { RateCard } from './rate-card';
 
 /**
@@ -51,6 +65,11 @@ import { RateCard } from './rate-card';
  * Keyboard-first by §5.1: the add row is a real row of inputs, Tab walks it in
  * column order, and Enter anywhere in it submits. The pricing team enters dozens
  * of lanes in a sitting and will not reach for the mouse.
+ *
+ * "Fill from message" (CLAUDE.md §14) reads an offer into one draft per lane.
+ * While it is open its own short form (rate-ai.tsx) takes the add row's place;
+ * the row comes back for one rate at a time, to change what the form leaves
+ * out. Every rate is saved by the same create as one typed by hand.
  */
 
 interface RateOptions {
@@ -65,6 +84,8 @@ interface RateOptions {
   costHeads: LookupOption[];
   canSeeBuyPrice: boolean;
   canManageProfit: boolean;
+  /** Whether "Fill from message" is set up on the server. */
+  aiEnabled: boolean;
 }
 
 const EMPTY_OPTIONS: RateOptions = {
@@ -79,27 +100,31 @@ const EMPTY_OPTIONS: RateOptions = {
   costHeads: [],
   canSeeBuyPrice: false,
   canManageProfit: false,
+  aiEnabled: false,
 };
 
-interface DraftRow {
-  polId: string;
-  podId: string;
-  carrierId: string;
-  goodsTypeId: string;
-  purchaseSourceType: PurchaseSourceType;
-  purchaseSourceId: string;
-  currencyId: string;
-  validFrom: string;
-  validTo: string;
-  route: string;
-  transitDays: string;
-  freeDays: string;
-  status: string;
-  /** tierId → buy price, as typed. */
-  prices: Record<string, string>;
-  profitType: string;
-  profitValue: string;
-  localCharges: LocalChargeInput[];
+/** What the message is, on each screen, for the dialog that reads it. */
+const OFFER_FROM: Record<RateMode, string> = {
+  SEA_FCL: "the carrier's or agent's offer",
+  SEA_LCL: "the co-loader's or agent's offer",
+  AIR: "the airline's or agent's offer",
+};
+
+/** The add row as typed. Shared with "Fill from message", whose rates wait in this shape. */
+type DraftRow = RateDraftFields;
+
+const byName = (rows: LookupOption[]): LookupOption[] =>
+  [...rows].sort((a, b) => a.name.localeCompare(b.name));
+
+/** The rate with the offer's extra charges on it; null when one is on it already. */
+function withCharges(row: DraftRow, charges: OfferFlow['charges']): DraftRow | null {
+  let next: DraftRow | null = row;
+  for (const { charge, choice } of charges) {
+    // One still to be made a cost head cannot be there yet.
+    if (next === null || choice === null || choice.kind === 'NEW') continue;
+    next = settleRateCharge(next, charge, choice);
+  }
+  return next;
 }
 
 function emptyDraft(currencyId: string): DraftRow {
@@ -116,6 +141,7 @@ function emptyDraft(currencyId: string): DraftRow {
     route: '',
     transitDays: '',
     freeDays: '',
+    remarks: '',
     // A buyer records a rate because it has been bought, so the default is the
     // one that reaches sales. Draft is there for staging a lane that is not
     // agreed yet — see the note on status in the report for phase E.
@@ -189,6 +215,16 @@ export function RateEntryScreen({
   const [isPanelOpen, setPanelOpen] = useState(false);
   const [toDelete, setToDelete] = useState<FreightRateDto | null>(null);
   const [isDeleting, setDeleting] = useState(false);
+
+  const [isReading, setReading] = useState(false);
+  /** The rates read from a message and not dealt with yet, if any. */
+  const [offer, setOffer] = useState<OfferFlow | null>(null);
+  const [adding, setAdding] = useState<{ done: number; total: number } | null>(null);
+  /** A port the message names and the list lacks, and the rate it is for. */
+  const [portToAdd, setPortToAdd] = useState<{ rate: number; port: InquiryReadNewPortDto } | null>(
+    null,
+  );
+  const [isDiscarding, setDiscarding] = useState(false);
 
   const firstFieldRef = useRef<HTMLSelectElement>(null);
 
@@ -299,6 +335,8 @@ export function RateEntryScreen({
       route: rate.route ?? '',
       transitDays: rate.transitDays === null ? '' : String(rate.transitDays),
       freeDays: rate.freeDays === null ? '' : String(rate.freeDays),
+      // Without it, saving an edit wiped whatever the rate's remarks said.
+      remarks: rate.remarks ?? '',
       // Expired is not a choice on the form. Saved as Published, the server
       // keeps it expired unless Valid to has moved to today or later.
       status: rate.status === 'EXPIRED' ? 'PUBLISHED' : rate.status,
@@ -357,67 +395,83 @@ export function RateEntryScreen({
     firstFieldRef.current?.focus();
   }
 
-  function cancelEdit(): void {
+  /** Empties the add row. With an offer open, its form comes back. */
+  function clearRow(): void {
     setEditing(null);
     setCopiedFrom(null);
     setAddError(null);
-    setDraft(emptyDraft(draft.currencyId));
+    if (offer !== null) setOffer({ ...offer, editing: null });
+    setDraft(emptyDraft(draft.currencyId || (options.currencies[0]?.id ?? '')));
+  }
+
+  /** What the API takes for this row, or null when no tier has a price. */
+  function bodyOf(row: DraftRow) {
+    const lines = options.tiers
+      .filter((tier) => (row.prices[tier.id] ?? '').trim() !== '')
+      .map((tier) => ({
+        tierId: tier.id,
+        buyPrice: (row.prices[tier.id] ?? '').trim(),
+        ...(options.canManageProfit
+          ? { profitType: row.profitType, profitValue: row.profitValue.trim() }
+          : {}),
+      }));
+    if (lines.length === 0) return null;
+
+    return {
+      mode,
+      polId: row.polId,
+      podId: row.podId,
+      carrierId: row.carrierId,
+      goodsTypeId: row.goodsTypeId,
+      purchaseSourceType: row.purchaseSourceType,
+      purchaseCarrierId: row.purchaseSourceType === 'CARRIER' ? row.purchaseSourceId : '',
+      purchaseVendorId: row.purchaseSourceType === 'VENDOR' ? row.purchaseSourceId : '',
+      purchaseAgentId: row.purchaseSourceType === 'AGENT' ? row.purchaseSourceId : '',
+      currencyId: row.currencyId,
+      validFrom: row.validFrom,
+      validTo: row.validTo,
+      route: row.route,
+      transitDays: row.transitDays,
+      freeDays: row.freeDays,
+      remarks: row.remarks,
+      status: row.status,
+      lines,
+      localCharges: row.localCharges,
+    };
   }
 
   async function submitDraft(): Promise<void> {
     setAddError(null);
 
-    const lines = options.tiers
-      .filter((tier) => (draft.prices[tier.id] ?? '').trim() !== '')
-      .map((tier) => ({
-        tierId: tier.id,
-        buyPrice: (draft.prices[tier.id] ?? '').trim(),
-        ...(options.canManageProfit
-          ? { profitType: draft.profitType, profitValue: draft.profitValue.trim() }
-          : {}),
-      }));
-
-    if (lines.length === 0) {
+    const body = bodyOf(draft);
+    if (body === null) {
       setAddError('Enter a price for at least one tier.');
       return;
     }
-
-    const body = {
-      mode,
-      polId: draft.polId,
-      podId: draft.podId,
-      carrierId: draft.carrierId,
-      goodsTypeId: draft.goodsTypeId,
-      purchaseSourceType: draft.purchaseSourceType,
-      purchaseCarrierId: draft.purchaseSourceType === 'CARRIER' ? draft.purchaseSourceId : '',
-      purchaseVendorId: draft.purchaseSourceType === 'VENDOR' ? draft.purchaseSourceId : '',
-      purchaseAgentId: draft.purchaseSourceType === 'AGENT' ? draft.purchaseSourceId : '',
-      currencyId: draft.currencyId,
-      validFrom: draft.validFrom,
-      validTo: draft.validTo,
-      route: draft.route,
-      transitDays: draft.transitDays,
-      freeDays: draft.freeDays,
-      status: draft.status,
-      lines,
-      localCharges: draft.localCharges,
-    };
+    // One of the offer's rates: back to its form, which adds them together.
+    if (offer !== null && offer.editing !== null) {
+      setOffer({
+        ...offer,
+        queue: carryRateEdits(offer.queue, offer.editing, draft),
+        editing: null,
+      });
+      setDraft(emptyDraft(draft.currencyId));
+      return;
+    }
 
     setSaving(true);
     try {
       if (editing === null) {
         await authorizedRequest('/api/tenant/purchase/rates', { method: 'POST', body });
         toast.success('Rate added');
-        setCopiedFrom(null);
       } else {
         await authorizedRequest(`/api/tenant/purchase/rates/${editing.id}`, {
           method: 'PATCH',
           body,
         });
         toast.success('Rate saved');
-        setEditing(null);
       }
-      setDraft(emptyDraft(draft.currencyId));
+      clearRow();
       await load();
       firstFieldRef.current?.focus();
     } catch (error) {
@@ -427,6 +481,176 @@ export function RateEntryScreen({
     } finally {
       setSaving(false);
     }
+  }
+
+  // ------------------------------------------------------- rates from a message
+
+  /** Takes what was read. Returns why not, for the dialog to show, when it held no rates. */
+  function receiveOffer(result: RateReadResultDto): string | null {
+    if (result.drafts.length === 0) {
+      return ['No rates for this screen were found in that message.', ...result.notes].join(' ');
+    }
+    const canAddCostHead = can('SETTING.COST_HEAD.CREATE');
+    setReading(false);
+    setEditing(null);
+    setCopiedFrom(null);
+    setAddError(null);
+    setOffer({
+      queue: withSellerFromCarrier(
+        result.drafts.map(({ origin, destination, prefill, notes, newPorts }) => ({
+          origin,
+          destination,
+          notes,
+          newPorts,
+          draft: { ...emptyDraft(''), ...prefill },
+          state: 'waiting',
+          error: null,
+        })),
+      ),
+      charges: result.charges.map((charge) => ({
+        charge,
+        choice:
+          canAddCostHead && charge.newUnitId !== null
+            ? { kind: 'NEW', unitId: charge.newUnitId }
+            : null,
+        error: null,
+      })),
+      notes: result.notes,
+      today: result.today,
+      editing: null,
+    });
+    return null;
+  }
+
+  function closeOffer(): void {
+    setOffer(null);
+    setDraft(emptyDraft(options.currencies[0]?.id ?? ''));
+  }
+
+  /** Opens one of the offer's rates in the add row, for the fields its form leaves out. */
+  function editOfferRate(index: number): void {
+    const item = offer?.queue[index];
+    if (offer === null || item === undefined) return;
+    setAddError(null);
+    setOffer({ ...offer, editing: index });
+    setDraft(item.draft);
+  }
+
+  /** Where one of the offer's extra charges goes. Refused where it would be charged twice. */
+  function chooseCharge(index: number, choice: RateChargeChoice | null): void {
+    if (offer === null) return;
+    const charges = offer.charges.map((entry, i) =>
+      i === index ? { ...entry, choice, error: null } : entry,
+    );
+    const clashes = offer.queue.some(
+      (item) => item.state !== 'added' && withCharges(item.draft, charges) === null,
+    );
+    setOffer({
+      ...offer,
+      charges: clashes
+        ? offer.charges.map((entry, i) =>
+            i === index
+              ? { ...entry, error: 'These rates already have that cost head. Choose another place.' }
+              : entry,
+          )
+        : charges,
+    });
+  }
+
+  function portAdded(port: PortDto): void {
+    // An airport added from a sea screen is saved, but is no use to this rate.
+    if (portToAdd === null || port.type !== (mode === 'AIR' ? 'AIRPORT' : 'SEAPORT')) return;
+    const { rate, port: asked } = portToAdd;
+    setOptions((current) => ({
+      ...current,
+      ports: byName([...current.ports, { id: port.id, name: portLabel(port) }]),
+    }));
+    const item = offer?.queue[rate];
+    if (offer === null || item === undefined) return;
+    // Every other rate that names the same place takes it too.
+    setOffer({
+      ...offer,
+      queue: carryRateEdits(offer.queue, rate, { ...item.draft, [asked.field]: port.id }),
+    });
+  }
+
+  /**
+   * The offer's one button. First the cost heads it needs, then every ticked
+   * rate with nothing missing, one after another, each through the ordinary
+   * create. What is refused stays in the form with the reason beside it.
+   */
+  async function addOffer(): Promise<void> {
+    if (offer === null) return;
+    const chosen = readyRates(offer.queue);
+    setAdding({ done: 0, total: chosen.length });
+
+    // A cost head made now is kept even if a rate is refused, so a second press
+    // uses it instead of making it twice.
+    const charges = [...offer.charges];
+    const made = new Map<string, string>();
+    for (const [index, entry] of offer.charges.entries()) {
+      if (entry.choice?.kind !== 'NEW') continue;
+      const name = entry.charge.name.trim();
+      try {
+        let costHeadId = made.get(name.toLowerCase());
+        if (costHeadId === undefined) {
+          const costHead = await authorizedRequest<CostHeadDto>('/api/tenant/setting/cost-heads', {
+            method: 'POST',
+            body: { name, category: 'SERVICE', unitId: entry.choice.unitId },
+          });
+          costHeadId = costHead.id;
+          made.set(name.toLowerCase(), costHeadId);
+          setOptions((current) => ({
+            ...current,
+            costHeads: byName([...current.costHeads, { id: costHead.id, name: costHead.name }]),
+          }));
+        }
+        charges[index] = { ...entry, choice: { kind: 'COST_HEAD', costHeadId }, error: null };
+      } catch (error) {
+        charges[index] = {
+          ...entry,
+          error: error instanceof ApiError ? error.message : 'Could not add the cost head. Try again.',
+        };
+        toast.error('No rate was added yet. See the charge marked in step 3.');
+        setOffer({ ...offer, charges });
+        setAdding(null);
+        return;
+      }
+    }
+
+    const queue = [...offer.queue];
+    let added = 0;
+    for (const [done, index] of chosen.entries()) {
+      setAdding({ done, total: chosen.length });
+      const item = queue[index]!;
+      const row = withCharges(item.draft, charges);
+      if (row === null) {
+        queue[index] = {
+          ...item,
+          error: 'Two of the extra charges are under one cost head. Change one of them in step 3.',
+        };
+        continue;
+      }
+      const body = bodyOf(row);
+      try {
+        await authorizedRequest('/api/tenant/purchase/rates', { method: 'POST', body });
+        queue[index] = { ...item, state: 'added', error: null };
+        added += 1;
+      } catch (error) {
+        queue[index] = {
+          ...item,
+          error: error instanceof ApiError ? error.message : 'Could not save this rate. Try again.',
+        };
+      }
+    }
+
+    if (added > 0) toast.success(`${added} rate${added === 1 ? '' : 's'} added`);
+    if (added < chosen.length) toast.error('Some rates were not added. The reason is beside each one.');
+    // Done when nothing ticked is left; what was unticked was left out on purpose.
+    if (queue.some((item) => item.state === 'waiting')) setOffer({ ...offer, queue, charges });
+    else closeOffer();
+    setAdding(null);
+    await load();
   }
 
   async function confirmDelete(): Promise<void> {
@@ -452,6 +676,9 @@ export function RateEntryScreen({
   const canCreate = can(`${feature}.CREATE`);
   const canEdit = can(`${feature}.EDIT`);
   const chargeCount = draft.localCharges.length;
+  /** The offer's rate that is open in the add row. */
+  const offerRate = offer === null || offer.editing === null ? undefined : offer.queue[offer.editing];
+  const rowInUse = offerRate !== undefined || editing !== null || copiedFrom !== null;
   const isPhone = useIsPhone();
   const scroller = useHorizontalScroll([rows, options.tiers, isPhone]);
 
@@ -491,7 +718,18 @@ export function RateEntryScreen({
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={title} description={description} />
+      <PageHeader
+        title={title}
+        description={description}
+        action={
+          // One message at a time: the one on screen is finished or discarded first.
+          canCreate && options.aiEnabled && offer === null ? (
+            <Button variant="secondary" onClick={() => setReading(true)}>
+              Fill from message
+            </Button>
+          ) : null
+        }
+      />
 
       {loadError !== null && (
         <p
@@ -502,18 +740,58 @@ export function RateEntryScreen({
         </p>
       )}
 
-      {canCreate && (
+      {/* One thing at a time: the offer's form, or the add row. */}
+      {offer !== null && !rowInUse && (
+        <RateAiPanel
+          offer={offer}
+          options={options}
+          canAddPort={can('SETTING.SEA_AIR_PORT.CREATE')}
+          canAddCostHead={can('SETTING.COST_HEAD.CREATE')}
+          adding={adding}
+          onQueue={(queue) => setOffer({ ...offer, queue })}
+          onChoose={chooseCharge}
+          onAddPort={(rate, port) => setPortToAdd({ rate, port })}
+          onEdit={editOfferRate}
+          onAdd={() => void addOffer()}
+          onDiscard={() => {
+            if (offer.queue.some((item) => item.state === 'waiting')) setDiscarding(true);
+            else closeOffer();
+          }}
+        />
+      )}
+
+      {canCreate && (offer === null || rowInUse) && (
         <section
-          aria-label={editing === null ? 'Add a rate' : 'Edit a rate'}
+          aria-label={editing === null && offerRate === undefined ? 'Add a rate' : 'Edit a rate'}
           className="rounded-card border border-line bg-surface p-3 shadow-manifest"
-          // §5.1: Enter submits from anywhere in the add row.
+          // §5.1: Enter submits from anywhere in the add row — unless it already
+          // did something: picked a value in an open dropdown, or pressed the
+          // button it is on (Local charges, Cancel).
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !isSaving) {
-              event.preventDefault();
-              void submitDraft();
+            if (event.key !== 'Enter' || event.defaultPrevented || isSaving) return;
+            if (
+              event.target instanceof Element &&
+              event.target.closest('button:not([role="combobox"])') !== null
+            ) {
+              return;
             }
+            event.preventDefault();
+            void submitDraft();
           }}
         >
+          {offer !== null && (
+            <p className="mb-3 text-cell text-steel">
+              {offerRate === undefined ? (
+                'The rates from your message come back when you finish here.'
+              ) : (
+                <>
+                  <span className="font-medium text-hull">{offerLane(offerRate)}</span>
+                  {' — one of the rates from your message. It is added with the others, not here.'}
+                </>
+              )}
+            </p>
+          )}
+
           {/* Two columns on a phone; the row of §5.1 from sm up. */}
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
             <LabelledControl label="POL" width="sm:w-44">
@@ -598,6 +876,8 @@ export function RateEntryScreen({
                 value={draft.currencyId}
                 onChange={(e) => setDraft({ ...draft, currencyId: e.target.value })}
               >
+                {/* Only a message that does not say its currency leaves this open. */}
+                {draft.currencyId === '' && <option value="">Select</option>}
                 {options.currencies.map((currency) => (
                   <option key={currency.id} value={currency.id}>
                     {currency.name}
@@ -756,19 +1036,37 @@ export function RateEntryScreen({
               </Select>
             </LabelledControl>
 
+            {/*
+              A textarea, because remarks from a message run to several lines.
+              Enter starts a new one here, so it is the one field that does not submit.
+            */}
+            <LabelledControl label="Remarks" width="max-sm:col-span-2 sm:w-80">
+              <textarea
+                aria-label="Remarks"
+                rows={1}
+                maxLength={2000}
+                value={draft.remarks}
+                onChange={(e) => setDraft({ ...draft, remarks: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.stopPropagation();
+                }}
+                className={cn(controlClasses, 'field-sizing-content h-auto max-h-40 min-h-10 resize-y py-2 sm:h-auto sm:min-h-9 sm:py-1.5')}
+              />
+            </LabelledControl>
+
             <Button
               type="button"
               onClick={() => void submitDraft()}
               disabled={isSaving}
               className="max-sm:col-span-2"
             >
-              {isSaving ? 'Saving…' : editing === null ? 'Add' : 'Save changes'}
+              {isSaving ? 'Saving…' : offerRate !== undefined ? 'Done' : editing === null ? 'Add' : 'Save changes'}
             </Button>
-            {(editing !== null || copiedFrom !== null) && (
+            {(editing !== null || copiedFrom !== null || offerRate !== undefined) && (
               <Button
                 type="button"
                 variant="secondary"
-                onClick={cancelEdit}
+                onClick={clearRow}
                 disabled={isSaving}
                 className="max-sm:col-span-2"
               >
@@ -1107,6 +1405,38 @@ export function RateEntryScreen({
         currencies={options.currencies}
         defaultCurrencyId={draft.currencyId}
         onChange={(localCharges) => setDraft((d) => ({ ...d, localCharges }))}
+      />
+
+      <MessageReader<RateReadResultDto>
+        open={isReading}
+        onClose={() => setReading(false)}
+        endpoint={`/api/tenant/purchase/rates/read-message?mode=${mode}`}
+        description={`Paste ${OFFER_FROM[mode]}, add the files that came with it, or both. Each lane becomes a rate for you to check. Nothing is saved until you add it.`}
+        label="Offer"
+        maxCharacters={RATE_READ_TEXT_MAX}
+        onRead={receiveOffer}
+      />
+
+      <PortQuickAdd
+        open={portToAdd !== null}
+        onOpenChange={(open) => {
+          if (!open) setPortToAdd(null);
+        }}
+        initial={portToAdd?.port ?? null}
+        onCreated={portAdded}
+      />
+
+      <ConfirmDialog
+        open={isDiscarding}
+        onOpenChange={setDiscarding}
+        title="Discard the rates that are left?"
+        message="The rates from this message that you have not added are dropped. Rates already added stay."
+        confirmLabel="Discard"
+        destructive
+        onConfirm={() => {
+          setDiscarding(false);
+          closeOffer();
+        }}
       />
 
       <ConfirmDialog

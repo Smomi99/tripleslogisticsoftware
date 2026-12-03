@@ -201,6 +201,9 @@ Top: an **inline add row** matching the table columns exactly (POL · POD · Car
 - POL Local Charges opens a small side panel to add cost-head lines (§3.2 `rate_local_charge`); the cell displays the total with a line count beneath it.
 - Validity is a date range picker, and the two dates always travel together.
 - Keyboard-first: Tab across the add row, Enter submits. The pricing team enters dozens of lanes in a sitting and will not reach for the mouse.
+  Enter that picks from an open dropdown, or presses a button it is on, does only that (2026-12-03).
+- **Remarks** (2026-12-03): the rate's own note, several lines if needed, so Enter starts a new line there instead of submitting. It is the buyer's record of what was offered, costs included, so the API returns it only with `PURCHASE.RATE.VIEW_BUY_PRICE` (§4 rule 5). It shows when the rate is edited, not in the list.
+- **Fill from message** (owner request, 2026-12-03; CLAUDE.md §14): a carrier's, agent's or airline's offer, pasted or as a PDF, Word file, photo or screenshot, is read into one draft rate per lane. A short form takes the add row's place: fill in once what is the same for every rate, check the prices, see where the extra charges go, then **Add N rates**. Nothing is saved by reading. Needs the screen's `CREATE` permission, and `OPENROUTER_API_KEY` on the server.
 
 ### 5.2 Price Add-on — SF PRICE ADD-FCL, SF Price ADD-on LCL, AF Price Add-on
 

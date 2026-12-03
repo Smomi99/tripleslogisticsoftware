@@ -6,10 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+  DEFAULT_AI_FALLBACK_MODEL,
+  DEFAULT_AI_MODEL,
   env,
   findRepoRoot,
   optional,
   REPO_ROOT,
+  resolveAiConfig,
   resolveMailConfig,
   STORAGE_ROOT,
 } from './env';
@@ -161,5 +164,47 @@ describe('resolveMailConfig', () => {
       SMTP_USER: 'someone@example.com',
     });
     expect(config?.auth).toBeNull();
+  });
+});
+
+describe('resolveAiConfig', () => {
+  it('is off without a key — the normal state on a machine that has none', () => {
+    expect(resolveAiConfig({})).toBeNull();
+    expect(resolveAiConfig({ AI_MODEL: 'some/model' })).toBeNull();
+  });
+
+  it('takes MiniMax first and Nemotron second, and keeps messages away from data-collecting providers', () => {
+    expect(resolveAiConfig({ OPENROUTER_API_KEY: 'k' })).toEqual({
+      apiKey: 'k',
+      model: DEFAULT_AI_MODEL,
+      fallbackModel: DEFAULT_AI_FALLBACK_MODEL,
+      dataCollection: 'deny',
+    });
+    expect(DEFAULT_AI_MODEL).toBe('minimax/minimax-m3.1-flash');
+    expect(DEFAULT_AI_FALLBACK_MODEL).toBe('nvidia/nemotron-3.5-super-vl');
+  });
+
+  it('takes the models and the data policy from the environment when given', () => {
+    expect(
+      resolveAiConfig({
+        OPENROUTER_API_KEY: 'k',
+        AI_MODEL: 'a/one',
+        AI_FALLBACK_MODEL: 'b/two',
+        AI_DATA_COLLECTION: 'allow',
+      }),
+    ).toEqual({ apiKey: 'k', model: 'a/one', fallbackModel: 'b/two', dataCollection: 'allow' });
+  });
+
+  it('does not ask the same model twice', () => {
+    const config = resolveAiConfig({
+      OPENROUTER_API_KEY: 'k',
+      AI_MODEL: DEFAULT_AI_FALLBACK_MODEL,
+    });
+    expect(config?.fallbackModel).toBeNull();
+  });
+
+  it('is off in this test run, whatever .env holds', () => {
+    // vitest.config.ts blanks the key so a suite can never spend money.
+    expect(env.OPENROUTER_API_KEY).toBeUndefined();
   });
 });

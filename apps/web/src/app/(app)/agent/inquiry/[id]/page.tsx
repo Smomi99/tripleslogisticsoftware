@@ -167,7 +167,12 @@ export default function PortalInquiryDetailPage() {
                   <th className="label-manifest whitespace-nowrap px-3 py-2 text-left">Container</th>
                   <th className="label-manifest whitespace-nowrap px-3 py-2 text-right">Quantity</th>
                   <th className="label-manifest whitespace-nowrap px-3 py-2 text-right">CBM</th>
-                  <th className="label-manifest whitespace-nowrap px-4 py-2 text-right sm:px-5">Weight (kg)</th>
+                  <th className="label-manifest whitespace-nowrap px-4 py-2 text-right sm:px-5">
+                    {/* An FCL line's weight is one container's (owner, 2026-12-03). */}
+                    {inquiry.volumes.some((volume) => volume.volumeKind === 'FCL')
+                      ? 'Weight per container (kg)'
+                      : 'Weight (kg)'}
+                  </th>
                 </tr>
               </thead>
               <tbody>

@@ -21,6 +21,7 @@ import { type RequestHandler, Router } from 'express';
 
 import { CODE_RETRY_LIMIT, isUniqueViolation, nextCode } from '../lib/codes';
 import { Prisma } from '../generated/prisma/client';
+import { AI_CONFIG } from '../config/env';
 import { isoCurrency } from '../lib/currency-label';
 import { HttpError } from '../lib/http-error';
 import { excludeInactive, inactiveMasters } from '../lib/master-visibility';
@@ -61,7 +62,7 @@ const FEATURE_BY_MODE: Record<RateMode, string> = {
  * The mode is a route input, so it decides WHICH permission is required — never
  * whether one is required. An unknown mode is rejected before any lookup.
  */
-function requireModePermission(action: string): RequestHandler {
+export function requireModePermission(action: string): RequestHandler {
   // Built once at startup so a typo in a feature key still fails loudly there,
   // rather than only on the first request that happens to use that mode.
   const guards = new Map<RateMode, RequestHandler>(
@@ -1290,6 +1291,8 @@ export interface RateFormOptions {
   costHeads: LookupOption[];
   canSeeBuyPrice: boolean;
   canManageProfit: boolean;
+  /** Whether "Fill from message" is set up on this server (CLAUDE.md §14). */
+  aiEnabled: boolean;
 }
 
 freightRateRouter.get('/rate-options', requireModePermission('VIEW'), async (req, res) => {
@@ -1382,6 +1385,7 @@ freightRateRouter.get('/rate-options', requireModePermission('VIEW'), async (req
       // decided what to send. Never the other way round.
       canSeeBuyPrice: canSeeBuyPrice(auth),
       canManageProfit: canManageProfit(auth),
+      aiEnabled: AI_CONFIG !== null,
     },
   };
   res.json(payload);

@@ -423,6 +423,9 @@ specified anywhere in this document**. Do not invent an answer — add to this l
    - **Taxes deducted on remittances** (99 declaration).
    EXP No and Date come only from a freight certificate, so a booking without one prints blank.
 
+6. **AI usage per workspace** (§14). Nothing records what each workspace spends on AI, and no plan
+   (§7B) says who may use it. Until decided, the only limit is §14's per-person rate limit.
+
 Any field Claude Code proposes that is not in §5/§6 belongs here, not in the schema.
 
 ---
@@ -655,3 +658,131 @@ Working rules for these sessions:
 - Ask for tests on the tenancy and permission layers specifically. The rest can follow.
 - If Claude Code proposes a field not in §5/§6, reject it and check §11 — it is probably one of the
   open questions.
+
+---
+
+## 14. AI ASSISTANCE (owner request, 2026-12-02)
+
+**AI fills and suggests; a person checks; the existing route saves or sends.** No AI output is
+saved, emailed or acted on until a person presses the ordinary button on the ordinary screen,
+which runs the ordinary permission, validation and audit trail.
+
+- **Provider:** OpenRouter, through `apps/api/src/lib/ai/openrouter.ts` only — one `fetch`, a
+  45-second timeout per attempt (120 for a rate offer, a longer answer), `AI_MODEL` first (default
+  `minimax/minimax-m3.1-flash`) and `AI_FALLBACK_MODEL` second (default
+  `nvidia/nemotron-3.5-super-vl`). `reasoning.effort` is `low`: this is copying, not thinking, and
+  at its own default MiniMax can spend the whole answer on thinking.
+- **The key** (`OPENROUTER_API_KEY`) lives in the API's environment only — never in `apps/web`,
+  never in a `NEXT_PUBLIC_` variable. No key means the feature is off and its button is hidden,
+  the same rule as mail. The test run blanks it (`vitest.config.ts`). OpenRouter refuses a request
+  (402) that the account's credit could not cover; the log says so, the screen says to try later.
+- **Privacy:** every request sends `provider.data_collection` from `AI_DATA_COLLECTION`
+  (default `deny`: no provider that stores or trains on prompts). Nothing about the workspace is
+  sent beyond the message being read. The message, its files and the answer are never stored or
+  logged — the log gets model, status, counts and timing only.
+- **Files are opened on our own server** (`lib/ai/attachments.ts`; owner, 2026-12-03), never by
+  OpenRouter's file parser, which passes them to Cloudflare or Mistral outside `data_collection`.
+  Only a document's text, or pictures of its pages, goes to the model — not the file, not its name.
+- **The model never sees an id or a master list.** It returns the words it read; code matches
+  them to the workspace's own rows (`lib/ai/inquiry-match.ts`). A miss or a tie stays blank and
+  is named on screen. This is what keeps a pasted message from steering the result, and keeps
+  one workspace's data out of another's form.
+- **AI never fills anything that sends.** Fields that cause an email on save — agents,
+  carriers, contacts, recipients — are always chosen by a person. (Saving a Purchase rate sends
+  nothing, so its carrier and seller are filled.)
+- **Every AI route:** a permission guard (the permission of the action it starts), the
+  per-person rate limit (`lib/ai/rate-limit.ts`, 30 an hour), a 503 when not configured, and the
+  two-tenant isolation test (§7A rule 4).
+- **Shared by every reader:** the dialog (`components/ai/message-reader.tsx`), the limits
+  (`ai-read.ts` in `@ff/shared`), the upload and its refusals (`lib/ai/read-request.ts`), the
+  prompt's own rules (`lib/ai/prompt.ts`). A new screen adds a schema, a matcher and a route.
+
+Built so far:
+
+| Screen | Route | Permission | Fills |
+|---|---|---|---|
+| Sales → Live Inquiry → **Fill from message** | `POST /sales/inquiries/read-message` | `SALES.INQUIRY.CREATE` | Per route: shipment type, customer, type of movement, POL, POD, commodity, loading type, expected shipment date, remarks |
+| Purchase → Sea Freight (FCL), Sea Freight (LCL), Air Freight Purchase → **Fill from message** | `POST /purchase/rates/read-message?mode=` | That screen's `.CREATE` | Per lane: POL, POD, carrier, goods type, a price per tier, currency, validity, route, transit, free days, seller, local charges, remarks |
+
+Movement (inbound/outbound) is decided by where the matched ports are against the workspace's
+country; the model's reading only breaks a tie. Goods that match no commodity are kept in Remarks.
+
+**Text, files, or both** (owner, 2026-12-03). Up to 5 files of 10 MB: PDF (10 pages), Word (.docx
+and .doc), JPG, PNG — chosen, dropped, or a screenshot pasted. What a file is comes from its
+contents, not its name. PDF and Word go as text, a PDF table rebuilt row by row; a page with next
+to no text is a scan and goes as a picture; big photos are made smaller, small screenshots up to
+twice as big (small print is misread at its own size), and all lose what the phone wrote in them
+(place, device). At most 10 pictures and 40,000 characters. Anything over a limit, locked or
+unreadable is refused by name with what to do instead, never quietly cut. Message and files are one
+request: each route once, and where they disagree the typed message wins and Remarks says so.
+Excel is not read yet. The files are not attached to the inquiry: it has no field for them.
+
+**One inquiry per route** (owner, 2026-12-02). A route is one origin to one destination. A message
+asking for several (one origin to two destinations is the usual shape) is read into one draft per
+route, opened one after another (`New inquiry (1 of 2)`, with **Skip this route**). Each draft
+keeps its own remarks (containers, weight, free time, carrier wishes) plus what the message says
+for all of them. After a route is saved, the later ones take its customer, and its POL or POD
+where they name the same place (`carryToLaterRoutes` in `@ff/shared`) — only into blanks, never
+over a value the reader matched. At most 10 routes per message; more are named in a note.
+
+**A customer the list does not have** comes back as a suggestion, never a row: under Customer,
+**Add as new customer** (gated by `CRM.CUSTOMER.CREATE`) opens the existing quick-add with the
+name, a country from `COUNTRIES`, and customer type / business area from the routes' movement
+(outbound → Exporter / Outbound, inbound → Importer / Inbound, mixed → left blank). The person
+checks it, picks the commodity category and presses Add customer.
+
+**A port the list does not have** (owner, 2026-12-02) is offered the same way: under POL or POD,
+**Add as new port** (gated by `SETTING.SEA_AIR_PORT.CREATE`) opens a quick-add with the place as
+the message wrote it (tidied: "PUERTO MOIN" → "Puerto Moin"), the country the message names with
+it (from `COUNTRIES`, never worked out), and Seaport or Airport from the shipment type. It saves
+through the ordinary `POST /setting/ports`, with its duplicate-code refusal. **The port code is
+never suggested** — a message does not carry one, and a guessed code would spread into every price
+list — so the person types it. A port that matched two rows is not offered; the person chooses.
+Once added, it is chosen on that route and handed to any later route naming the same place.
+
+**The Required container grid** (owner, 2026-12-02) is filled per route. FCL: each size the message
+asks for is matched to the workspace's container sizes by length and height ("40ft HC", "40' high
+cube", "40HQ" → 40HC); a size whose height decides and is not given ("40ft" with 40STD and 40HC
+both present) is left for the person. Quantity always; container type as the message names it,
+and **Dry when it names none** (owner, 2026-12-02) — said in a note so a forgotten reefer is
+caught; a workspace with no Dry type is asked instead. **Weight and target price are
+for one container** (owner, 2026-12-03), and the form, the inquiry view and the agent portal say so.
+A total is divided by the count; a figure the message does not place is taken as per container,
+unless no container could weigh that much. Both are said in a note, with the sender's own wording
+kept in Remarks by the code (not the model). Boxes of one size that differ in type, weight or price
+leave that cell blank, since the grid has one column per size. A target price sets the currency to
+USD, the only one read. Containers asked for by size mean FCL even when the message
+never says so. LCL: CBM and weight. Air: the chargeable weight, or the gross weight when that is
+all the message gives.
+
+**Purchase: one rate per lane, one short form** (owner, 2026-12-03; made simpler the same day). A
+carrier's, agent's or airline's offer is read once into one draft rate per lane (at most 60). While
+it is open its form takes the add row's place, in three steps: (1) **Fill in once, for every
+rate** — carrier, bought from, goods type, dates, currency; (2) **Check the prices** — a table of
+the lanes with the prices as inputs, a tick to leave one out, and the missing port beside the lane
+that needs it; (3) **Extra charges and remarks**. A bar that stays in sight says what is still
+needed and holds the one button, **Add N rates**, which adds every ticked rate with nothing
+missing. Each goes through the ordinary `POST /purchase/rates`, with its refusal of a second
+published rate on one lane; a refused rate stays in the form with the reason. **Edit** opens one
+rate in the add row for the fields the form leaves out, and **Done** brings it back unsaved.
+
+- **A price goes only where it certainly belongs.** FCL sizes are matched by length and height,
+  with the lines' and the ISO codes (D2/D4/D5, 22G1/45G1). Beside a 40HC a bare "40" is the 40STD;
+  alone it is left for the person. A reefer or open-top price never lands on a dry column. LCL and
+  air breaks hold until the next one. A price with no column goes to Remarks with a note; a lane
+  with no price any column can hold is left out and named.
+- **Filling in once never overwrites the message.** Where the rates differ (two carriers in one
+  mail), a step 1 field fills only the blanks (`fillSharedField`) and each rate shows its own.
+- **Never guessed:** the carrier (from surcharge names), the goods type, a currency the message does
+  not say. **Bought from** follows the carrier, in sight and changeable, unless the message names a
+  sender who is not on file or the offer has several carriers.
+- **Charges become Local charges** when their name matches a cost head whole (or by a standard
+  short form: DOC, THC, BAF). Any other has one dropdown for all the rates, already set to **New
+  cost head** with the unit the message means ("per BL" starts as Document, which does not decide
+  house or master). The person can pick one of theirs or **Only in Remarks** instead. The new cost
+  heads are made when Add is pressed, through the ordinary create and only with
+  `SETTING.COST_HEAD.CREATE`; without it, or where the unit or the cost head is open, the person
+  has to choose before anything is added, so no charge is lost.
+- **Remarks go with the buy price.** They now hold what the carrier charged in words, so the API
+  returns them only to holders of `PURCHASE.RATE.VIEW_BUY_PRICE` (`lib/rate-visibility.ts`).
+- An offer whose Valid to has passed is said so: its rates would be saved as expired.

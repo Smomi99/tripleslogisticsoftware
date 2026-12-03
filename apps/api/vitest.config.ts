@@ -20,6 +20,11 @@ export default defineConfig({
       // tests already assert against. The two suites that need to read a
       // message body mock ../lib/mailer directly and are unaffected.
       SMTP_HOST: '',
+      // Same reasoning for the AI key: a developer who has put a real
+      // OPENROUTER_API_KEY in .env must not spend money, or send anything to a
+      // provider, from a test run. The AI suites inject their own config and a
+      // fake fetch, so an unset key is a supported state here too.
+      OPENROUTER_API_KEY: '',
     },
   },
 });

@@ -3,6 +3,9 @@
 import {
   type CustomerDto,
   type InquiryDto,
+  type InquiryReadNewCustomerDto,
+  type InquiryReadNewPortDto,
+  type InquiryReadVolumeDto,
   type InquiryPartyOption,
   type LaneCheckDto,
   type InquiryVolumeInput,
@@ -13,6 +16,10 @@ import {
   MOVEMENT_TYPES,
   MOVEMENT_TYPE_LABEL,
   type MovementType,
+  airportLabel,
+  portLabel,
+  type PortDto,
+  type PortType,
   pricedByAgents,
   SHIPMENT_TYPES,
   SHIPMENT_TYPE_LABEL,
@@ -22,6 +29,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { CustomerQuickAdd } from '@/components/sales/customer-quick-add';
+import { PortQuickAdd } from '@/components/sales/port-quick-add';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { MultiSelect } from '@/components/ui/multi-select';
@@ -135,6 +143,39 @@ function volumesOf(inquiry: InquiryDto | null): Record<string, VolumeCell> {
 }
 
 /**
+ * The grid's cells from values read out of a pasted message ("Fill from
+ * message"), keyed like `volumesOf` keys a saved inquiry's.
+ */
+function cellsFromPrefill(rows: InquiryReadVolumeDto[] | undefined): Record<string, VolumeCell> {
+  const values: Record<string, VolumeCell> = {};
+  for (const row of rows ?? []) {
+    const key =
+      row.volumeKind === 'AIR'
+        ? 'air'
+        : row.volumeKind === 'LCL'
+          ? 'lcl'
+          : row.containerSizeId === undefined
+            ? null
+            : `fcl:${row.containerSizeId}`;
+    if (key === null) continue;
+    values[key] = {
+      // The column's own measure: KG for air, CBM for LCL, a count for FCL.
+      amount:
+        row.volumeKind === 'AIR'
+          ? (row.weightKg ?? '')
+          : row.volumeKind === 'LCL'
+            ? (row.cbm ?? '')
+            : (row.quantity ?? ''),
+      note: '',
+      containerTypeId: row.containerTypeId ?? '',
+      weightKg: row.volumeKind === 'AIR' ? '' : (row.weightKg ?? ''),
+      targetPrice: row.targetPrice ?? '',
+    };
+  }
+  return values;
+}
+
+/**
  * Starting values for a NEW inquiry raised from somewhere else — a sales lead
  * (docs/SALES_LEAD_FOB.md §5 step 03). Ignored when editing: an existing
  * inquiry is opened as it was saved.
@@ -152,17 +193,39 @@ export interface InquiryPrefill {
   remarks?: string;
   salesmanId?: string;
   leadId?: string;
+  /** The Required container grid, from "Fill from message". */
+  volumes?: InquiryReadVolumeDto[];
+  /** US dollars, when that grid came with a target price. */
+  currencyId?: string;
 }
 
 export function InquiryForm({
   inquiry,
   prefill,
+  suggestedCustomer,
+  onCustomerCreated,
+  suggestedPorts,
+  onPortCreated,
   onSaved,
   onCancel,
 }: {
   /** null raises a new inquiry; an inquiry edits that one. */
   inquiry: InquiryDto | null;
   prefill?: InquiryPrefill;
+  /**
+   * "Fill from message" read a customer the list does not have. Shown under
+   * Customer with an "Add as new customer" that opens the quick-add filled in.
+   */
+  suggestedCustomer?: InquiryReadNewCustomerDto | null;
+  /** Told when the quick-add creates a customer, so later routes can use it. */
+  onCustomerCreated?: (customer: CustomerDto) => void;
+  /**
+   * "Fill from message" read a POL or POD the port list does not have. Shown
+   * under that field with an "Add as new port" that opens the port quick-add.
+   */
+  suggestedPorts?: InquiryReadNewPortDto[];
+  /** Told when a port is added from here, so later routes can use it. */
+  onPortCreated?: (field: 'polId' | 'podId', port: PortDto) => void;
   onSaved: (inquiry: InquiryDto) => void;
   onCancel: () => void;
 }) {
@@ -176,6 +239,12 @@ export function InquiryForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [isSaving, setSaving] = useState(false);
   const [isQuickAddOpen, setQuickAddOpen] = useState(false);
+  /** What the quick-add opens with: the read suggestion, or nothing from the plain "+". */
+  const [quickAddInitial, setQuickAddInitial] = useState<InquiryReadNewCustomerDto | null>(null);
+  /** The port being added from a suggestion; the dialog is open while it is set. */
+  const [portToAdd, setPortToAdd] = useState<InquiryReadNewPortDto | null>(null);
+  /** Ports added from this form, shown before the loaded list until it reloads. */
+  const [extraPorts, setExtraPorts] = useState<(LookupOption & { type: PortType })[]>([]);
 
   // §5.4's field order, kept as the order of this state block.
   const [inquiryDate, setInquiryDate] = useState(inquiry?.inquiryDate ?? today());
@@ -212,7 +281,9 @@ export function InquiryForm({
   const [loadingType, setLoadingType] = useState<'' | LoadingType>(
     inquiry?.loadingType ?? seed?.loadingType ?? '',
   );
-  const [volumes, setVolumes] = useState<Record<string, VolumeCell>>(volumesOf(inquiry));
+  const [volumes, setVolumes] = useState<Record<string, VolumeCell>>(
+    inquiry !== null ? volumesOf(inquiry) : cellsFromPrefill(seed?.volumes),
+  );
   // Who the inquiry goes to. Inbound offers agents, Outbound customers.
   const [partyOptions, setPartyOptions] = useState<InquiryPartyOption[]>([]);
   const [partyIds, setPartyIds] = useState<string[]>(
@@ -229,7 +300,7 @@ export function InquiryForm({
   const [laneStatus, setLaneStatus] = useState<LaneCheckDto | null>(null);
   /** Once the operator edits the box by hand, stop overwriting what they typed. */
   const [emailsTouched, setEmailsTouched] = useState(inquiry?.notifyEmails != null);
-  const [currencyId, setCurrencyId] = useState(inquiry?.currencyId ?? '');
+  const [currencyId, setCurrencyId] = useState(inquiry?.currencyId ?? seed?.currencyId ?? '');
   const [expectedShipmentDate, setExpectedShipmentDate] = useState(
     inquiry?.expectedShipmentDate ?? seed?.expectedShipmentDate ?? '',
   );
@@ -297,7 +368,36 @@ export function InquiryForm({
   }, [authorizedList]);
 
   // §4 rule 9's reasoning again: an air inquiry runs between airports.
-  const ports = shipmentType === 'AIR' ? options.airPorts : options.seaPorts;
+  const portType: PortType = shipmentType === 'AIR' ? 'AIRPORT' : 'SEAPORT';
+  const ports = [
+    ...extraPorts.filter((p) => p.type === portType).map(({ id, name }) => ({ id, name })),
+    ...(shipmentType === 'AIR' ? options.airPorts : options.seaPorts),
+  ];
+
+  /** "Not in your ports" under POL or POD, when the message named one the list lacks. */
+  function portOffer(field: 'polId' | 'podId', value: string) {
+    const offer = isEdit ? undefined : suggestedPorts?.find((p) => p.field === field);
+    if (offer === undefined || value !== '') return null;
+    const canAddPort = can('SETTING.SEA_AIR_PORT.CREATE');
+    return (
+      <div className="flex flex-col gap-2 rounded-manifest border border-signal/30 bg-signal/5 p-2 text-cell text-signal-ink sm:flex-row sm:items-center sm:justify-between">
+        <span>
+          Not in your ports: &ldquo;{offer.name}&rdquo;.
+          {!canAddPort && ' Choose one, or ask someone who can add ports.'}
+        </span>
+        {canAddPort && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setPortToAdd(offer)}
+            className="shrink-0 max-sm:w-full"
+          >
+            Add as new port
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   /**
    * Switching mode invalidates any port chosen from the other set, and the
@@ -472,6 +572,8 @@ export function InquiryForm({
     setVolumes({ ...volumes, [key]: { ...cell(key), ...patch } });
   }
 
+  const perContainer = shipmentType === 'SEA' && loadingType === 'FCL' ? ', per container' : '';
+
   function buildVolumes(): InquiryVolumeInput[] {
     const rows: InquiryVolumeInput[] = [];
     for (const column of volumeColumns) {
@@ -645,13 +747,38 @@ export function InquiryForm({
                   variant="secondary"
                   aria-label="Add a customer"
                   title="Add a customer without leaving this form"
-                  onClick={() => setQuickAddOpen(true)}
+                  onClick={() => {
+                    setQuickAddInitial(null);
+                    setQuickAddOpen(true);
+                  }}
                   className="shrink-0 px-3"
                 >
                   +
                 </Button>
               )}
             </div>
+            {!isEdit && suggestedCustomer != null && customerId === '' && (
+              <div className="flex flex-col gap-2 rounded-manifest border border-signal/30 bg-signal/5 p-2 text-cell text-signal-ink sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Not in your customers: &ldquo;{suggestedCustomer.name}&rdquo;.
+                  {!can('CRM.CUSTOMER.CREATE') &&
+                    ' Choose one, or ask someone who can add customers.'}
+                </span>
+                {can('CRM.CUSTOMER.CREATE') && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setQuickAddInitial(suggestedCustomer);
+                      setQuickAddOpen(true);
+                    }}
+                    className="shrink-0 max-sm:w-full"
+                  >
+                    Add as new customer
+                  </Button>
+                )}
+              </div>
+            )}
           </Field>
 
           <Field
@@ -713,6 +840,7 @@ export function InquiryForm({
                 </option>
               ))}
             </Select>
+            {portOffer('polId', polId)}
           </Field>
 
           <Field id="podId" label="POD" required error={errorFor('podId')}>
@@ -724,6 +852,7 @@ export function InquiryForm({
                 </option>
               ))}
             </Select>
+            {portOffer('podId', podId)}
           </Field>
 
           {/* The lane check drives everything below. */}
@@ -978,7 +1107,7 @@ export function InquiryForm({
               : loadingType === ''
                 ? 'Choose a loading type above and the sizes will appear here.'
                 : loadingType === 'FCL'
-                  ? 'Fill in only the sizes this inquiry needs.'
+                  ? 'Fill in only the sizes this inquiry needs. Weight and target price are for one container.'
                   : 'One consolidated column, measured in CBM.'}
           </p>
 
@@ -1016,8 +1145,9 @@ export function InquiryForm({
                         still records the equipment where that applies.
                       */
                       { field: 'containerTypeId', label: 'Container type', numeric: false },
-                      { field: 'weightKg', label: 'Weight in Kg', numeric: true },
-                      { field: 'targetPrice', label: 'Target price ($)', numeric: true },
+                      // FCL: for ONE container, not for all of the size (owner, 2026-12-03).
+                      { field: 'weightKg', label: `Weight in Kg${perContainer}`, numeric: true },
+                      { field: 'targetPrice', label: `Target price ($)${perContainer}`, numeric: true },
                     ] as const
                   )
                     // Air measures its single column in KG already, so a second
@@ -1173,9 +1303,32 @@ export function InquiryForm({
       <CustomerQuickAdd
         open={isQuickAddOpen}
         onOpenChange={setQuickAddOpen}
+        initial={quickAddInitial}
         onCreated={(customer: CustomerDto) => {
           setExtraCustomers((prev) => [{ id: customer.id, name: customer.name }, ...prev]);
           setCustomerId(customer.id);
+          onCustomerCreated?.(customer);
+        }}
+      />
+
+      <PortQuickAdd
+        open={portToAdd !== null}
+        onOpenChange={(next) => {
+          if (!next) setPortToAdd(null);
+        }}
+        initial={portToAdd}
+        onCreated={(port: PortDto) => {
+          const field = portToAdd?.field;
+          if (field === undefined) return;
+          const label = port.type === 'AIRPORT' ? airportLabel(port) : portLabel(port);
+          setExtraPorts((prev) => [{ id: port.id, name: label, type: port.type }, ...prev]);
+          // Chosen straight away when it fits this inquiry's mode; an airport
+          // added to a sea inquiry is kept for when the mode is switched.
+          if (port.type === portType) {
+            if (field === 'polId') setPolId(port.id);
+            else setPodId(port.id);
+          }
+          onPortCreated?.(field, port);
         }}
       />
     </>

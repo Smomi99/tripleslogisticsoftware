@@ -6,6 +6,7 @@ import {
   CUSTOMER_TYPES,
   CUSTOMER_TYPE_LABEL,
   type CustomerDto,
+  type InquiryReadNewCustomerDto,
   type LookupOption,
 } from '@ff/shared';
 import { useEffect, useState } from 'react';
@@ -31,10 +32,17 @@ export function CustomerQuickAdd({
   open,
   onOpenChange,
   onCreated,
+  initial,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (customer: CustomerDto) => void;
+  /**
+   * What "Fill from message" read about a customer the list does not have.
+   * Seeds the fields when the dialog opens; the person still checks them,
+   * picks the commodity category and presses Add customer.
+   */
+  initial?: InquiryReadNewCustomerDto | null;
 }) {
   const { authorizedRequest, authorizedList } = useSession();
 
@@ -46,6 +54,16 @@ export function CustomerQuickAdd({
   const [industrySectorId, setIndustrySectorId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setSaving] = useState(false);
+
+  // A suggestion fills the fields each time the dialog opens with one; opened
+  // from the plain "+", whatever the person last typed is left alone.
+  useEffect(() => {
+    if (!open || initial === undefined || initial === null) return;
+    setName(initial.name);
+    if (initial.country !== null) setCountry(initial.country);
+    if (initial.customerType !== null) setCustomerType(initial.customerType);
+    if (initial.businessArea !== null) setBusinessArea(initial.businessArea);
+  }, [open, initial]);
 
   useEffect(() => {
     if (!open) return;
@@ -117,6 +135,12 @@ export function CustomerQuickAdd({
       description="Just enough to raise the inquiry — the rest can be filled in under CRM later."
     >
       <div className="flex flex-col gap-4">
+        {initial !== undefined && initial !== null && (
+          <p className="rounded-manifest border border-signal/30 bg-signal/5 p-2 text-cell text-signal-ink">
+            Filled from the message. Check the name: a signature sometimes names more than
+            one company.
+          </p>
+        )}
         <Field id="qa-name" label="Customer name" required>
           <Input
             id="qa-name"

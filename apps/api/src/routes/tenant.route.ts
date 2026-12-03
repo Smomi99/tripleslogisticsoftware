@@ -21,7 +21,9 @@ import { customerGroupRouter } from './customer-group.route';
 import { customerPriceEmailRouter } from './customer-price-email.route';
 import { employeeRouter } from './employee.route';
 import { currencyRouter } from './currency.route';
+import { freightRateAiRouter } from './freight-rate-ai.route';
 import { freightRateRouter } from './freight-rate.route';
+import { inquiryAiRouter } from './inquiry-ai.route';
 import { inquiryRouter } from './inquiry.route';
 import { quotationRouter } from './quotation.route';
 import { shipmentRouter } from './shipment.route';
@@ -96,6 +98,8 @@ tenantRouter.use('/setting', rateLookupRouter);
 // docs/DESIGN-UPDATE-2026-10-04.md §5: before the rate router, which owns /purchase.
 tenantRouter.use('/purchase/tariffs', tariffRouter);
 tenantRouter.use('/purchase', freightRateRouter);
+// "Fill from message": reads a carrier's offer into the add row; saves nothing.
+tenantRouter.use('/purchase', freightRateAiRouter);
 
 // Sales — inquiry capture (MODULE_PURCHASE_SALES §5.4).
 // docs/DESIGN-UPDATE-2026-10-04.md §6: before the two routers that own /sales.
@@ -103,6 +107,8 @@ tenantRouter.use('/sales/local-sales', localSalesRouter);
 // docs/DESIGN-UPDATE-2026-10-28.md §1, Menu D10.
 tenantRouter.use('/sales/business-matrix', businessMatrixRouter);
 tenantRouter.use('/sales', inquiryRouter);
+// "Fill from message": reads a pasted message into the form; saves nothing.
+tenantRouter.use('/sales', inquiryAiRouter);
 tenantRouter.use('/cs', quotationRouter);
 // Customer Service — the shipment file (MODULE_BOOKING_CARGO.md §6.1).
 tenantRouter.use('/cs', shipmentRouter);
