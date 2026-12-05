@@ -329,6 +329,12 @@ export const freightRateListQuerySchema = listQuerySchema.extend({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .default(false),
+  /**
+   * Cheapest first (owner, 2026-12-05 — the Assistant's "cheapest 40HC to
+   * Hamburg"): only rates priced for this tier, ordered by its sell price,
+   * lowest first. The Price List alone reads it; other rate lists ignore it.
+   */
+  priceTierId: optionalIdField,
 }).refine(
   /*
    * One end may be a list, never both.

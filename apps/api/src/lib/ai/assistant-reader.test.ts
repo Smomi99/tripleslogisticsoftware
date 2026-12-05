@@ -16,11 +16,13 @@ import {
   buildAssistantQuestion,
   type ChatJson,
   matchPerson,
+  matchBreak,
   NO_CANDIDATES,
   planFromReading,
   salespersonFromSearch,
 } from './assistant-reader';
 import type { ChatJsonRequest } from './openrouter';
+import { readRecordCode } from './record-code';
 
 const config = { apiKey: 'sk-test', model: 'a/b', fallbackModel: null, dataCollection: 'deny' as const };
 
@@ -41,6 +43,8 @@ function reading(over: Partial<AssistantReading>): AssistantReading {
     carrier: null,
     containerSize: null,
     rateMode: null,
+    cheapest: false,
+    code: null,
     search: null,
     mine: false,
     partyType: null,
@@ -74,12 +78,20 @@ const candidates: AssistantCandidates = {
     { id: '32', code: '40GP', name: '40 ft standard', label: "40'" },
     { id: '33', code: '40HC', name: '40 ft high cube', label: "40' HC" },
   ],
+  breaks: [
+    { id: '41', mode: 'SEA_LCL', label: '0-5', min: 0, max: 5 },
+    { id: '42', mode: 'SEA_LCL', label: '5-10', min: 5, max: 10 },
+    { id: '43', mode: 'SEA_LCL', label: '15+', min: 15, max: null },
+    { id: '51', mode: 'AIR', label: '100+', min: 100, max: null },
+    { id: '52', mode: 'AIR', label: '300+', min: 300, max: null },
+  ],
 };
 
 const everything: AssistantContext = {
   topics: ASSISTANT_TOPICS,
   rateModes: ['SEA_FCL', 'SEA_LCL', 'AIR'],
   candidates,
+  today: '2026-12-05',
 };
 
 function stub(answer: AssistantReading, sent: ChatJsonRequest[] = []): ChatJson {
@@ -121,6 +133,7 @@ describe('the question the model reads', () => {
       validFrom: null,
       validTo: null,
       search: null,
+      mine: false,
     };
     const text = buildAssistantQuestion('only to Hamburg', { question: 'Which quotations are waiting?', plan });
     expect(text.indexOf('<previous>')).toBeLessThan(text.indexOf('<question>'));
@@ -189,6 +202,7 @@ describe('planFromReading', () => {
         validFrom: null,
         validTo: null,
         search: 'ABC Apparels',
+        mine: false,
       },
       notes: [],
     });
@@ -332,6 +346,14 @@ describe('salespersonFromSearch', () => {
     expect(moved('Nusrat’s bookings', 'nusrat', 'BOOKING')).toMatchObject({ salesperson: 'nusrat', search: null });
   });
 
+  it('takes a colleague’s name read from Bangla letters as the salesperson', () => {
+    expect(moved('নুসরাতের কোটেশন গুলো', 'Nusrat')).toMatchObject({ salesperson: 'Nusrat', search: null });
+    // A company written in English letters in a Bangla question stays a search.
+    expect(moved('ABC Apparels এর কোটেশন', 'ABC Apparels')).toMatchObject({ salesperson: null, search: 'ABC Apparels' });
+    // A Bangla word that names nobody on the staff stays a search.
+    expect(moved('রহিম টেক্সটাইলের কোটেশন', 'Rahim Textile')).toMatchObject({ salesperson: null });
+  });
+
   it('leaves a customer, an unsure name, and a list with no salesperson alone', () => {
     // Not written as someone's.
     expect(moved('quotations for Nusrat', 'Nusrat')).toMatchObject({ salesperson: null, search: 'Nusrat' });
@@ -349,7 +371,7 @@ describe('assistantListPath', () => {
 
   it('asks a list for what its own screen would', () => {
     expect(
-      assistantListPath({ topic: 'QUOTATION', status: 'SENT', validFrom: null, validTo: null, search: 'ABC', ...none }, 1, 10),
+      assistantListPath({ topic: 'QUOTATION', status: 'SENT', validFrom: null, validTo: null, search: 'ABC', mine: false, ...none }, 1, 10),
     ).toBe('/cs/quotations?page=1&limit=10&search=ABC&status=SENT');
     expect(assistantListPath({ topic: 'BALANCE', partyType: 'CUSTOMER', search: null }, 2, 10)).toBe(
       '/accounts/receivable-payable?page=2&limit=10&partyType=CUSTOMER',
@@ -367,6 +389,7 @@ describe('assistantListPath', () => {
         validFrom: '2026-12-05',
         validTo: '2026-12-12',
         search: null,
+        mine: false,
       },
       1,
       10,
@@ -447,7 +470,15 @@ describe('assistantPlanChips', () => {
       }),
     ).toEqual(['Sea FCL', 'To Hamburg', '40HC']);
     expect(assistantPlanChips({ topic: 'BALANCE', partyType: 'CUSTOMER', search: null })).toEqual(['Customers']);
-    expect(assistantPlanChips({ topic: 'LEAD_FOLLOWUP', due: null, search: null })).toEqual([]);
+    expect(assistantPlanChips({ topic: 'LEAD_FOLLOWUP', due: null, search: null, mine: false })).toEqual([]);
+    expect(assistantPlanChips({ topic: 'LEAD_FOLLOWUP', due: 'TODAY', search: null, mine: true })).toEqual([
+      'Due today',
+      'Yours only',
+    ]);
+    expect(assistantPlanChips({ topic: 'CONTACT', partyType: 'CARRIER', search: 'Blue Ocean' })).toEqual([
+      'Carriers',
+      '“Blue Ocean”',
+    ]);
   });
 });
 
@@ -466,5 +497,166 @@ describe('assistantMyDay', () => {
       'DEBIT_INVOICE',
     ]);
     expect(items[3]!.plan).toMatchObject({ status: 'SENT', validFrom: '2026-12-29', validTo: '2027-01-05' });
+    expect(items.every((item) => !('mine' in item.plan) || item.plan.mine === false)).toBe(true);
+  });
+
+  it('narrowed to the person’s own work, asks each list for theirs and leaves the invoices out', () => {
+    const items = assistantMyDay('2026-12-29', true);
+    expect(items.map((item) => item.plan.topic)).not.toContain('DEBIT_INVOICE');
+    expect(items.map((item) => item.plan.topic)).not.toContain('AWAITING_INVOICE');
+    expect(items.every((item) => 'mine' in item.plan && item.plan.mine)).toBe(true);
+    const paths = items.map((item) => assistantListPath(item.plan, 1, 1));
+    expect(paths[0]).toContain('/sales/lead-followups/due?');
+    expect(paths[0]).toContain('mine=true');
+    expect(paths[2]).toContain('scope=OWN');
+    expect(paths[3]).toContain('mine=true');
+    expect(paths[5]).toContain('scope=OWN');
+  });
+});
+
+describe('readRecordCode', () => {
+  const read = (written: string, topic: Parameters<typeof readRecordCode>[1] = null) =>
+    readRecordCode(written, topic, '2026-12-05');
+
+  it('writes a code out in its series’ own form, whatever the person typed', () => {
+    expect(read('QTN-2026-0012')).toEqual({ topic: 'QUOTATION', code: 'QTN-2026-000012', yearAssumed: false });
+    expect(read('qtn 2026 12')).toEqual({ topic: 'QUOTATION', code: 'QTN-2026-000012', yearAssumed: false });
+    expect(read('BK-0123')).toEqual({ topic: 'BOOKING', code: 'BKG-2026-000123', yearAssumed: true });
+    expect(read('BKG-2025-000045')).toMatchObject({ code: 'BKG-2025-000045', yearAssumed: false });
+    expect(read('INQ-2026-000007')).toMatchObject({ topic: 'INQUIRY', code: 'INQ-2026-000007' });
+    expect(read('Invoice no. 15')).toMatchObject({ topic: 'DEBIT_INVOICE', code: 'DN-2026-000015' });
+    expect(read('quotation #9')).toMatchObject({ topic: 'QUOTATION', code: 'QTN-2026-000009' });
+  });
+
+  it('takes a bare number for the list the question was about, and nothing it cannot place', () => {
+    expect(read('12', 'BOOKING')).toMatchObject({ code: 'BKG-2026-000012' });
+    expect(read('12', 'RATE')).toBeNull();
+    expect(read('12')).toBeNull();
+    expect(read('RATE-012')).toBeNull();
+    expect(read('SO-2026-000012')).toBeNull();
+    expect(read('QTN-1990-12')).toBeNull();
+    expect(read('QTN-0')).toBeNull();
+    expect(read('ABC Apparels')).toBeNull();
+  });
+});
+
+describe('a record asked for by its code', () => {
+  it('searches its own list for that code alone, whatever list the model chose', () => {
+    const answer = searchOf(
+      planFromReading(reading({ topic: 'NONE', code: 'BK-0123', status: 'SENT', origin: 'CTG' }), everything),
+    );
+    expect(answer.plan).toEqual({
+      topic: 'BOOKING',
+      tab: null,
+      status: null,
+      shipmentType: null,
+      pol: null,
+      pod: null,
+      salesperson: null,
+      fromDate: null,
+      toDate: null,
+      search: 'BKG-2026-000123',
+      mine: false,
+      code: 'BKG-2026-000123',
+    });
+    expect(answer.notes).toEqual(['No year was given, so this year’s is looked for: BKG-2026-000123.']);
+    expect(assistantListPath(answer.plan as Exclude<AssistantPlan, { topic: 'CONTACT' }>, 1, 10)).toBe(
+      '/cs/bookings?page=1&limit=10&search=BKG-2026-000123&scope=ALL',
+    );
+  });
+
+  it('never opens a list the person may not', () => {
+    expect(
+      planFromReading(reading({ topic: 'QUOTATION', code: 'DN-2026-000004' }), { ...everything, topics: ['QUOTATION'] }),
+    ).toEqual({ kind: 'NOT_UNDERSTOOD' });
+  });
+
+  it('searches for a code of another series as words', () => {
+    const answer = searchOf(planFromReading(reading({ topic: 'QUOTATION', code: 'XYZ-77' }), everything));
+    expect(answer.plan).toMatchObject({ topic: 'QUOTATION', search: 'XYZ-77' });
+    expect(answer.plan).not.toHaveProperty('code');
+  });
+});
+
+describe('contacts', () => {
+  it('looks a company up, in the kind of list the question names', () => {
+    expect(planFromReading(reading({ topic: 'CONTACT', search: 'Blue Ocean Line', partyType: 'CARRIER' }), everything)).toEqual({
+      kind: 'SEARCH',
+      plan: { topic: 'CONTACT', partyType: 'CARRIER', search: 'Blue Ocean Line' },
+      notes: [],
+    });
+  });
+
+  it('has nothing to look up without a company', () => {
+    expect(planFromReading(reading({ topic: 'CONTACT' }), everything)).toEqual({ kind: 'NOT_UNDERSTOOD' });
+  });
+
+  it('finds the company in the four contact lists the person may open', () => {
+    expect(buildAssistantPrompt(['CONTACT'], '2026-12-05')).toContain('- CONTACT:');
+  });
+});
+
+describe('the cheapest rate', () => {
+  it('puts the cheapest first for a container size', () => {
+    const answer = searchOf(
+      planFromReading(reading({ topic: 'RATE', destination: 'Hamburg', containerSize: '40HC', cheapest: true }), everything),
+    );
+    expect(answer.plan).toMatchObject({ mode: 'SEA_FCL', size: { id: '33', name: '40HC' }, cheapest: true });
+    expect(answer.notes).toEqual([]);
+    const path = assistantListPath(answer.plan as Exclude<AssistantPlan, { topic: 'CONTACT' }>, 1, 10);
+    expect(path).toBe('/purchase/price-list?page=1&limit=10&mode=SEA_FCL&podIds=2&priceTierId=33');
+    expect(assistantPlanChips(answer.plan)).toEqual(['Sea FCL', 'To Hamburg', '40HC', 'Cheapest first']);
+  });
+
+  it('asks for a size rather than ordering by a price it would have to pick', () => {
+    const answer = searchOf(
+      planFromReading(reading({ topic: 'RATE', rateMode: 'SEA_FCL', destination: 'Hamburg', cheapest: true }), everything),
+    );
+    expect(answer.plan).not.toHaveProperty('cheapest');
+    expect(answer.notes).toEqual(['Name a container size, such as 40HC, to put the cheapest first. These are by lane.']);
+  });
+
+  it('reads an LCL volume or an air weight as its price break', () => {
+    const lcl = searchOf(planFromReading(reading({ topic: 'RATE', rateMode: 'SEA_LCL', containerSize: '7 cbm' }), everything));
+    expect(lcl.plan).toMatchObject({ size: { id: '42', name: '5-10 CBM' } });
+    expect(lcl.plan).not.toHaveProperty('cheapest');
+
+    const air = searchOf(
+      planFromReading(reading({ topic: 'RATE', rateMode: 'AIR', containerSize: '450 kg', cheapest: true }), everything),
+    );
+    expect(air.plan).toMatchObject({ size: { id: '52', name: '300+ kg' }, cheapest: true });
+
+    // No weight named: the first break, and said.
+    const first = searchOf(planFromReading(reading({ topic: 'RATE', rateMode: 'AIR', cheapest: true }), everything));
+    expect(first.plan).toMatchObject({ size: { id: '51' }, cheapest: true });
+    expect(first.notes).toEqual(['Cheapest by the 100+ kg price. Name a weight to go by another.']);
+  });
+
+  it('matches a quantity to the break it falls in', () => {
+    const breaks = candidates.breaks.filter((b) => b.mode === 'SEA_LCL');
+    expect(matchBreak('5', breaks)?.id).toBe('42');
+    expect(matchBreak('4.5 cbm', breaks)?.id).toBe('41');
+    expect(matchBreak('12', breaks)).toBeNull();
+    expect(matchBreak('20 CBM', breaks)?.id).toBe('43');
+    expect(matchBreak('big', breaks)).toBeNull();
+  });
+});
+
+describe('my own', () => {
+  it('asks the quotation and follow-up lists for the person’s own', () => {
+    const quotation = searchOf(planFromReading(reading({ topic: 'QUOTATION', mine: true }), everything));
+    expect(quotation.plan).toMatchObject({ mine: true });
+    expect(assistantListPath(quotation.plan as Exclude<AssistantPlan, { topic: 'CONTACT' }>, 1, 10)).toContain('mine=true');
+    const leads = searchOf(planFromReading(reading({ topic: 'LEAD_FOLLOWUP', mine: true, due: 'TODAY' }), everything));
+    expect(leads.plan).toMatchObject({ mine: true, due: 'TODAY' });
+  });
+});
+
+describe('Bangla and Banglish', () => {
+  it('tells the model to read them and to answer in English letters', () => {
+    const prompt = buildAssistantPrompt(['INQUIRY'], '2026-12-05');
+    expect(prompt).toContain('Bangla (বাংলা)');
+    expect(prompt).toContain('Banglish');
+    expect(prompt).toContain('"চট্টগ্রাম" is "Chattogram"');
   });
 });

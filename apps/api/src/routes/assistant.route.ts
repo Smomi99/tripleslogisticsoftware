@@ -53,19 +53,33 @@ function rateModesOf(auth: AuthContext): RateMode[] {
   return RATE_MODES.filter((mode) => holds(auth, `${ASSISTANT_PRICE_LIST_FEATURE[mode]}.VIEW`));
 }
 
-const todayOf = async (tenantId: bigint) =>
-  dayIn(await withTenant(tenantId, (db) => tenantZoneOf(db, tenantId)))(new Date());
+/**
+ * Lists whose "mine" is narrower than what the person sees: the row-scoped
+ * ones with VIEW_ALL, and the follow-ups, which every viewer sees in full.
+ */
+const WIDER_THAN_MINE = [
+  'SALES.INQUIRY.VIEW_ALL',
+  'CUSTOMER_SERVICE.QUOTATION.VIEW_ALL',
+  'CUSTOMER_SERVICE.CARGO_BOOKING.VIEW_ALL',
+  'SALES.SALES_LEAD_FOLLOWUP.VIEW',
+];
 
 /** Whether to show the Ask button, the examples to offer, and today for My day. */
 assistantRouter.get('/', guard, async (req, res) => {
   const auth = req.auth!;
+  const { today, employeeId } = await withTenant(auth.tenantId, async (db) => ({
+    today: dayIn(await tenantZoneOf(db, auth.tenantId))(new Date()),
+    employeeId: (await db.user.findFirst({ where: { id: auth.userId }, select: { employeeId: true } }))?.employeeId,
+  }));
   const payload: ApiSuccess<AssistantInfoDto> = {
     success: true,
     data: {
       enabled: AI_CONFIG !== null,
       topics: topicsOf(auth),
       rateModes: rateModesOf(auth),
-      today: await todayOf(auth.tenantId),
+      today,
+      // Mine means the person's employee record; without one there is nothing to narrow to.
+      myDayMine: employeeId != null && WIDER_THAN_MINE.some((key) => holds(auth, key)),
     },
   };
   res.json(payload);

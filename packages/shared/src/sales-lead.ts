@@ -562,6 +562,11 @@ export interface SalesLeadDueDto {
 export const salesLeadDueQuerySchema = listQuerySchema.extend({
   due: z.enum(LEAD_FOLLOWUP_DUE).optional(),
   ownerId: z.string().regex(/^\d+$/).optional(),
+  /** The leads the person owns, through their employee record (My day's Mine). */
+  mine: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
 });
 
 /** One row of the follow-up screen's activity log, across every lead. */

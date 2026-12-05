@@ -23,6 +23,7 @@ import { CODE_RETRY_LIMIT, isUniqueViolation, nextCode } from '../lib/codes';
 import { Prisma } from '../generated/prisma/client';
 import { AI_CONFIG } from '../config/env';
 import { isoCurrency } from '../lib/currency-label';
+import { resolveRate } from '../lib/currency-rate';
 import { HttpError } from '../lib/http-error';
 import { excludeInactive, inactiveMasters } from '../lib/master-visibility';
 import { buildRatePdf, buildRateWorkbook, exportFilename } from '../lib/rate-export';
@@ -1113,6 +1114,66 @@ function requirePriceListPermission(action: string): RequestHandler {
  * The rows behind the list, the export and CRM's Email prices, so the three
  * cannot disagree about what is on offer.
  */
+/**
+ * The Price List, cheapest first by one tier's sell price (owner, 2026-12-05):
+ * only the rates priced for that tier.
+ *
+ * Rates are in any currency (§9 Q4), so prices are compared in the workspace's
+ * base, each currency at the rate the workspace books at today (currency-rate's
+ * resolveRate, the quotation's own). A currency with no usable rate cannot be
+ * compared and goes last, by its own price. The page shows each rate in its
+ * own currency, as the Price List does.
+ *
+ * Ordered in memory: a lane's rates for one tier are a short list, and the
+ * order needs the conversion, which is not a column.
+ */
+async function cheapestFirst(
+  db: TenantDb,
+  tenantId: bigint,
+  where: Prisma.FreightRateWhereInput,
+  tierId: bigint,
+  page: number,
+  limit: number,
+) {
+  const priced: Prisma.FreightRateWhereInput = {
+    AND: [where, { lines: { some: { tierId, deletedAt: null, sellPrice: { not: null } } } }],
+  };
+  const candidates = await db.freightRate.findMany({
+    where: priced,
+    select: {
+      id: true,
+      code: true,
+      currencyId: true,
+      lines: { where: { tierId, deletedAt: null }, select: { sellPrice: true }, take: 1 },
+    },
+  });
+
+  const rates = new Map<bigint, Prisma.Decimal | null>();
+  for (const currencyId of new Set(candidates.map((c) => c.currencyId))) {
+    rates.set(currencyId, await resolveRate(db, tenantId, currencyId).then((r) => r.rate, () => null));
+  }
+  const keyed = candidates.map((c) => {
+    const price = c.lines[0]?.sellPrice ?? new Prisma.Decimal(0);
+    const rate = rates.get(c.currencyId) ?? null;
+    return { id: c.id, code: c.code, price, inBase: rate === null ? null : price.mul(rate) };
+  });
+  keyed.sort((a, b) => {
+    if (a.inBase !== null && b.inBase !== null && !a.inBase.equals(b.inBase)) return a.inBase.comparedTo(b.inBase);
+    if (a.inBase === null && b.inBase !== null) return 1;
+    if (a.inBase !== null && b.inBase === null) return -1;
+    if (a.inBase === null && b.inBase === null && !a.price.equals(b.price)) return a.price.comparedTo(b.price);
+    return a.code.localeCompare(b.code);
+  });
+
+  const ids = keyed.slice((page - 1) * limit, page * limit).map((k) => k.id);
+  const found = await db.freightRate.findMany({ where: { id: { in: ids } }, include: rateInclude });
+  const byId = new Map(found.map((row) => [row.id, row]));
+  return {
+    rows: ids.map((id) => byId.get(id)).filter((row) => row !== undefined),
+    total: keyed.length,
+  };
+}
+
 export async function priceListRows(
   auth: NonNullable<Parameters<RequestHandler>[0]['auth']>,
   query: ReturnType<typeof freightRateListQuerySchema.parse>,
@@ -1133,6 +1194,9 @@ export async function priceListRows(
   };
 
   const { rows, total } = await withTenant(auth.tenantId, async (db) => {
+    if (query.priceTierId !== undefined && query.priceTierId !== '') {
+      return cheapestFirst(db, auth.tenantId, where, BigInt(query.priceTierId), query.page, limit);
+    }
     const [rows, total] = await Promise.all([
       db.freightRate.findMany({
         where,

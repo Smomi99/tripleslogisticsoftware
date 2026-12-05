@@ -792,7 +792,8 @@ rate in the add row for the fields the form leaves out, and **Done** brings it b
 ever reaching the AI. The model reads the question only, and picks one list and that list's own
 filters (`packages/shared/src/assistant.ts`): Quotation List, Live Inquiry, Shipment Booking, Price
 List (Sea FCL, Sea LCL, Air), Awaiting Freight Inv, Debit Invoice, Receivable-Payable list, Sales
-Lead Follow-up. It is offered only the lists the person holds `.VIEW` on. The browser then runs that search on the list's ordinary endpoint,
+Lead Follow-up, and Contacts (the Customer, Agent, Carrier and Vendor contact persons). It is offered
+only the lists the person holds `.VIEW` on. The browser then runs that search on the list's ordinary endpoint,
 with the person's own session, so permission, VIEW_ALL row scope and tenant are exactly the screen's.
 Every sentence the person reads is written by code from those rows; the model writes none, so it cannot
 make up a record or a figure. A question that is not a search on one of the lists ("how do I make an
@@ -816,4 +817,30 @@ in the plan schema and the prompt, and its rows in `components/ai/assistant.tsx`
   due today, new inquiries, quotations waiting and ending within 7 days, bookings waiting on a vessel or
   on the customer, shipments ready to invoice, unpaid invoices — each counted by its list's own endpoint
   in the workspace's today, only for lists the person may open. A line opens as an answer. Without an
-  AI key the panel still opens, with My day and no question box.
+  AI key the panel still opens, with My day and no question box. **Mine / Everyone** (owner,
+  2026-12-06) shows for someone with an employee record whose lists show more than their own (VIEW_ALL
+  on inquiries, quotations or bookings, or the follow-ups, which every viewer sees in full); Mine asks
+  each list for the person's own — `scope=OWN` on inquiries and bookings, `mine=true` on quotations
+  (made or sold by them) and follow-ups (leads they own) — and leaves the invoice lines out, as they
+  belong to nobody in particular. The choice is remembered on the device.
+- **A record by its code** (owner, 2026-12-06): "open QTN-2026-0012", "where is BK-0123?". The model
+  returns the code as typed; code (`lib/ai/record-code.ts`) writes it in its series' form — the
+  prefixes people use (BK, QT, INV…), a missing year taken as the workspace's current one and said in
+  a note — and searches that list for it. Exactly one row with that code opens as a card: status,
+  dates (a booking's ETD and ETA), and its next step — a booking's own Action button
+  (`shipmentAction`), a quotation's, inquiry's or invoice's status in words. Inquiries, quotations,
+  bookings and debit invoices only.
+- **Cheapest** ("cheapest 40HC to Hamburg"): the Price List endpoint takes `priceTierId` — only rates
+  priced for that tier, lowest sell price first, compared in the workspace's base at the rate it books
+  at (`resolveRate`); a currency with no usable rate goes last. FCL needs a size, or the note asks for
+  one; LCL and air take a volume or weight as their price break, and without one go by the first
+  break and say so. The answer is ranked: price, carrier, transit days and validity side by side.
+- **Contacts** ("phone number of ABC Apparels", "who is our contact at Blue Ocean Line?"): the
+  company is looked for on each contact list the person may open (the kind named first), through the
+  list's own endpoint, and its active contact persons through its own contact screen's. At most three
+  companies are opened; more matches are counted. Phone and email are tappable. Read-only: nothing is
+  sent.
+- **Bangla and Banglish** (owner, 2026-12-06): the prompt reads both and returns names and places in
+  English letters ("চট্টগ্রাম" is "Chattogram"), so the ordinary matching applies. A name in a Bangla
+  question that comes back as a customer search but names exactly one of the staff is the
+  salesperson (`salespersonFromSearch`).

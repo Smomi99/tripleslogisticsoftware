@@ -1081,10 +1081,17 @@ salesLeadRouter.get(
 
     const result = await withTenant(auth.tenantId, async (db) => {
       const today = await tenantToday(db, auth.tenantId);
+      // Mine: the leads owned through the person's employee record; none without one.
+      const me =
+        query.mine === true
+          ? ((await db.user.findFirst({ where: { id: auth.userId }, select: { employeeId: true } }))?.employeeId ??
+            BigInt(-1))
+          : null;
       const base: Prisma.SalesLeadWhereInput = {
         AND: [
           openLeadWhere,
           query.ownerId !== undefined ? { ownerId: BigInt(query.ownerId) } : {},
+          me !== null ? { ownerId: me } : {},
           query.search !== undefined
             ? {
                 OR: [

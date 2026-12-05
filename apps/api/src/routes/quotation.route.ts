@@ -349,8 +349,12 @@ function currencyTotals(
  * The employee id comes from the user row rather than the token, the same way
  * the inquiry's own scope clause reads it — a token outlives a reassignment.
  */
-async function scopeFor(db: TenantDb, auth: AuthContext): Promise<Prisma.QuotationWhereInput> {
-  if (auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`)) return {};
+/**
+ * The quotations a person may see — or, with `own`, only their own even when
+ * they may see everyone's: the ones they made, or sold through the inquiry.
+ */
+async function scopeFor(db: TenantDb, auth: AuthContext, own = false): Promise<Prisma.QuotationWhereInput> {
+  if (!own && (auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`))) return {};
 
   const user = await db.user.findFirst({
     where: { id: auth.userId },
@@ -759,7 +763,7 @@ quotationRouter.get('/quotations', requirePermission(`${FEATURE}.VIEW`), async (
   const buildWhere = async (db: TenantDb): Promise<Prisma.QuotationWhereInput> => ({
     deletedAt: null,
     AND: [
-      await scopeFor(db, auth),
+      await scopeFor(db, auth, query.mine === true),
       query.search === undefined || query.search === ''
         ? {}
         : {

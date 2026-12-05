@@ -398,7 +398,15 @@ export const quotationListQuerySchema = z.object({
   search: z.string().trim().optional(),
   status: z.enum(QUOTATION_STATUSES).optional(),
   customerId: z.string().optional(),
-  mine: z.coerce.boolean().optional(),
+  /**
+   * The person's own quotations — the ones they made or sold — even when they
+   * may see everyone's (the Assistant's "my quotations", My day's Mine).
+   * "true"/"false" read as words: z.coerce.boolean would take "false" as true.
+   */
+  mine: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   /*
    * The lane and the salesperson (owner, 2026-12-05) — the Assistant's
    * "quotations to Hamburg", "Karim's quotations" — and the last day of
