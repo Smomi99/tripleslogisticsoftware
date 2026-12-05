@@ -7,6 +7,7 @@
  */
 export * from './accounts';
 export * from './api';
+export * from './assistant';
 export * from './auth';
 export * from './bb-report';
 export * from './business-matrix';

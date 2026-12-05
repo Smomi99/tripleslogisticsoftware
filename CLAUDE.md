@@ -703,6 +703,7 @@ Built so far:
 |---|---|---|---|
 | Sales → Live Inquiry → **Fill from message** | `POST /sales/inquiries/read-message` | `SALES.INQUIRY.CREATE` | Per route: shipment type, customer, type of movement, POL, POD, commodity, loading type, expected shipment date, remarks |
 | Purchase → Sea Freight (FCL), Sea Freight (LCL), Air Freight Purchase → **Fill from message** | `POST /purchase/rates/read-message?mode=` | That screen's `.CREATE` | Per lane: POL, POD, carrier, goods type, a price per tier, currency, validity, route, transit, free days, seller, local charges, remarks |
+| Top bar → **Ask** (the Assistant) | `POST /assistant/ask` | Any one list's `.VIEW` | Nothing: a search on one list (below) |
 
 Movement (inbound/outbound) is decided by where the matched ports are against the workspace's
 country; the model's reading only breaks a tie. Goods that match no commodity are kept in Remarks.
@@ -786,3 +787,33 @@ rate in the add row for the fields the form leaves out, and **Done** brings it b
 - **Remarks go with the buy price.** They now hold what the carrier charged in words, so the API
   returns them only to holders of `PURCHASE.RATE.VIEW_BUY_PRICE` (`lib/rate-visibility.ts`).
 - An offer whose Valid to has passed is said so: its rates would be saved as expired.
+
+**The Assistant** (owner, 2026-12-05) answers "Which quotations are waiting?" without the rows
+ever reaching the AI. The model reads the question only, and picks one list and that list's own
+filters (`packages/shared/src/assistant.ts`): Quotation List, Live Inquiry, Shipment Booking, Price
+List (Sea FCL, Sea LCL, Air), Awaiting Freight Inv, Debit Invoice, Receivable-Payable list, Sales
+Lead Follow-up. It is offered only the lists the person holds `.VIEW` on. The browser then runs that search on the list's ordinary endpoint,
+with the person's own session, so permission, VIEW_ALL row scope and tenant are exactly the screen's.
+Every sentence the person reads is written by code from those rows; the model writes none, so it cannot
+make up a record or a figure. A question that is not a search on one of the lists ("how do I make an
+invoice?") is answered with the examples. The search is shown as chips so the person sees what was
+understood; a follow-up ("only sea") changes the last search. Nothing is stored: the conversation lives
+in the panel until reload. It has its own 30-an-hour limit, apart from the message readers'. Read-only:
+it never creates, changes or sends anything. A new list is a row in `ASSISTANT_TOPIC_INFO`, its filters
+in the plan schema and the prompt, and its rows in `components/ai/assistant.tsx`.
+
+- **Ports, salesperson, carrier and container size** (owner, 2026-12-05) are matched the Fill from
+  message way: the model returns the words ("CTG", "Karim", "40 high cube"), code matches them to the
+  workspace's own ports, employees, carriers and FCL tiers, and a miss or a tie is left out and named in
+  a note. Air looks among airports and airlines only. A name the model searched for as a customer but
+  the question writes as someone's ("Nusrat's quotations") is the salesperson when it is exactly one of
+  the staff. The Quotation List and Shipment Booking endpoints take `polId`, `podId`, `salesmanId`
+  (the inquiry's salesperson), and quotations `validFrom`/`validTo` (its validity date) for this.
+- **Rates** ("40HC rates Chattogram to Hamburg") search the Price List of the mode, by lane and carrier;
+  a size picks which sell price each rate shows, it does not narrow the list. Sell prices only, as on
+  the Price List.
+- **My day** needs no AI: a fixed set of the same searches (`assistantMyDay`) — follow-ups overdue and
+  due today, new inquiries, quotations waiting and ending within 7 days, bookings waiting on a vessel or
+  on the customer, shipments ready to invoice, unpaid invoices — each counted by its list's own endpoint
+  in the workspace's today, only for lists the person may open. A line opens as an answer. Without an
+  AI key the panel still opens, with My day and no question box.

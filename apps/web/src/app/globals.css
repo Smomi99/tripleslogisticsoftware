@@ -128,6 +128,8 @@
   --animate-dialog-in: dialog-in 160ms var(--ease-manifest);
   --animate-sheet-up: sheet-up 200ms var(--ease-manifest);
   --animate-drawer-in: drawer-in 200ms var(--ease-manifest);
+  /* The Assistant's panel comes in from the right, beside the page it answers about. */
+  --animate-drawer-in-right: drawer-in-right 200ms var(--ease-manifest);
 
   @keyframes fade-in {
     from {
@@ -149,6 +151,11 @@
   @keyframes drawer-in {
     from {
       transform: translateX(-100%);
+    }
+  }
+  @keyframes drawer-in-right {
+    from {
+      transform: translateX(100%);
     }
   }
 }

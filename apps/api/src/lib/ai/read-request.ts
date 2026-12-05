@@ -63,8 +63,14 @@ export async function messageToRead(
   };
 }
 
-/** Runs the reader, and says what a failed AI call means to the person waiting. */
-export async function orExplainAiFailure<T>(reading: Promise<T>): Promise<T> {
+/**
+ * Runs the reader, and says what a failed AI call means to the person waiting:
+ * what it was reading, and what they can do without it.
+ */
+export async function orExplainAiFailure<T>(
+  reading: Promise<T>,
+  words: { read: string; instead: string } = { read: 'that message', instead: 'fill the form by hand' },
+): Promise<T> {
   try {
     return await reading;
   } catch (error) {
@@ -73,12 +79,12 @@ export async function orExplainAiFailure<T>(reading: Promise<T>): Promise<T> {
       ? new HttpError(
           503,
           'AI_UNAVAILABLE',
-          'The AI service did not answer. Try again in a moment, or fill the form by hand.',
+          `The AI service did not answer. Try again in a moment, or ${words.instead}.`,
         )
       : new HttpError(
           502,
           'AI_BAD_ANSWER',
-          'The AI could not read that message. Try again, or fill the form by hand.',
+          `The AI could not read ${words.read}. Try again, or ${words.instead}.`,
         );
   }
 }

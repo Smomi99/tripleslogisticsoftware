@@ -493,25 +493,38 @@ async function bookingListWhere(
     ...(to === null ? {} : { lt: startOfDayIn(nextDay(to), zone) }),
   };
 
+  /*
+   * The row scope, the statuses and the search each go under AND as their own
+   * entry. The scope and the search are both an OR: spread side by side, the
+   * search's replaced the scope's, and someone without VIEW_ALL who typed a
+   * customer's name saw everyone's bookings for that customer.
+   */
   return {
     deletedAt: null,
-    ...scope,
-    ...(statuses.length > 0 ? { AND: statuses } : {}),
+    AND: [
+      scope,
+      ...statuses,
+      // §8's Search box, over the two numbers on the row and the customer —
+      // which is what an operator has in their hand when they come looking.
+      query.search === undefined
+        ? {}
+        : {
+            OR: [
+              { code: { contains: query.search, mode: 'insensitive' } },
+              { quotation: { code: { contains: query.search, mode: 'insensitive' } } },
+              { customer: { name: { contains: query.search, mode: 'insensitive' } } },
+              { exporterName: { contains: query.search, mode: 'insensitive' } },
+            ],
+          },
+    ],
     ...(query.shipmentType === undefined ? {} : { shipmentType: query.shipmentType }),
     ...(query.isActive === undefined ? {} : { isActive: query.isActive }),
     ...(from === null && to === null ? {} : { createdAt: bookedOn }),
-    // §8's Search box, over the two numbers on the row and the customer —
-    // which is what an operator has in their hand when they come looking.
-    ...(query.search === undefined
+    ...(query.polId === undefined ? {} : { polId: BigInt(query.polId) }),
+    ...(query.podId === undefined ? {} : { podId: BigInt(query.podId) }),
+    ...(query.salesmanId === undefined
       ? {}
-      : {
-          OR: [
-            { code: { contains: query.search, mode: 'insensitive' } },
-            { quotation: { code: { contains: query.search, mode: 'insensitive' } } },
-            { customer: { name: { contains: query.search, mode: 'insensitive' } } },
-            { exporterName: { contains: query.search, mode: 'insensitive' } },
-          ],
-        }),
+      : { quotation: { inquiry: { salesmanId: BigInt(query.salesmanId) } } }),
   };
 }
 

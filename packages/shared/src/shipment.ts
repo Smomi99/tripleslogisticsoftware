@@ -581,6 +581,10 @@ export const shipmentListQuerySchema = listQuerySchema.extend({
   toDate: listDay,
   /** §7's VIEW_ALL: your own bookings by default, the team's with it. */
   scope: z.enum(['OWN', 'ALL']).default('ALL'),
+  /** The lane and the inquiry's salesperson (owner, 2026-12-05) — the Assistant's "bookings to Hamburg". */
+  polId: z.string().regex(/^\d+$/).optional(),
+  podId: z.string().regex(/^\d+$/).optional(),
+  salesmanId: z.string().regex(/^\d+$/).optional(),
 });
 
 export type ShipmentListQuery = z.infer<typeof shipmentListQuerySchema>;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { listDay } from './api';
 import type { MovementType } from './inquiry';
 // Type-only: shipment.ts imports from here, so a value import would be a cycle.
 import type { ShipmentStatus } from './shipment';
@@ -389,6 +390,8 @@ export const quotationSendSchema = z.object({
 
 export type QuotationSendInput = z.infer<typeof quotationSendSchema>;
 
+const listId = z.string().regex(/^\d+$/, 'Choose from the list.').optional();
+
 export const quotationListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -396,6 +399,16 @@ export const quotationListQuerySchema = z.object({
   status: z.enum(QUOTATION_STATUSES).optional(),
   customerId: z.string().optional(),
   mine: z.coerce.boolean().optional(),
+  /*
+   * The lane and the salesperson (owner, 2026-12-05) — the Assistant's
+   * "quotations to Hamburg", "Karim's quotations" — and the last day of
+   * validity, both days included, for "ending this week".
+   */
+  polId: listId,
+  podId: listId,
+  salesmanId: listId,
+  validFrom: listDay,
+  validTo: listDay,
 });
 
 export type QuotationListQuery = z.infer<typeof quotationListQuerySchema>;

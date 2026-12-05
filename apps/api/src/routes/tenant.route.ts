@@ -6,6 +6,7 @@ import { HttpError } from '../lib/http-error';
 import { resolveTenant } from '../middleware/resolve-tenant';
 import { adminRouter } from './admin.route';
 import { agentRouter } from './agent.route';
+import { assistantRouter } from './assistant.route';
 import { agentPriceEmailRouter } from './agent-price-email.route';
 import {
   agentInquiryRouter,
@@ -189,6 +190,9 @@ tenantRouter.use('/admin', adminRouter);
 // The Overview — the first screen after sign-in. Each of its sections is
 // guarded by the permission of the screen whose figure it repeats.
 tenantRouter.use('/overview', overviewRouter);
+
+// The Assistant: a question becomes a search on one list; it reads no rows.
+tenantRouter.use('/assistant', assistantRouter);
 
 interface TenantContextPayload {
   id: string;

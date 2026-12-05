@@ -47,3 +47,9 @@ export function createRateLimiter(
 
 /** Thirty messages an hour per person is more than a salesperson raises. */
 export const messageReadLimiter: RateLimiter = createRateLimiter(30, 60 * 60 * 1000);
+
+/**
+ * The Assistant's own thirty an hour, so a morning of questions does not use
+ * up the reads a salesperson needs for the day's messages.
+ */
+export const assistantLimiter: RateLimiter = createRateLimiter(30, 60 * 60 * 1000);
