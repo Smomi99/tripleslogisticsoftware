@@ -111,7 +111,7 @@ export function ViewDrawer({
     [
       // Target price is per container size now, so it reads out of the grid
       // rather than off the inquiry: "20STD 1200 · 40HC 2100".
-      'Target price',
+      inquiry.volumes.some((v) => v.volumeKind === 'FCL') ? 'Target price, per container' : 'Target price',
       inquiry.volumes.filter((v) => v.targetPrice !== null).length === 0
         ? '—'
         : inquiry.volumes
@@ -130,7 +130,7 @@ export function ViewDrawer({
     ['Valid to', inquiry.validTo ?? '—'],
     [
       // Weight is per container size now, so it reads out of the grid.
-      'Weight (kg)',
+      inquiry.volumes.some((v) => v.volumeKind === 'FCL') ? 'Weight (kg), per container' : 'Weight (kg)',
       inquiry.volumes.filter((v) => v.weightKg !== null).length === 0
         ? '—'
         : inquiry.volumes

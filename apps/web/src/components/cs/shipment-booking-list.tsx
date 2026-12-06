@@ -7,7 +7,6 @@ import {
   SHIPMENT_STATUS_LABEL,
   type ShipmentListRow,
   type ShipmentListTab,
-  type ShipmentStatus,
   type ShipmentTabCountsDto,
   shipmentAction,
 } from '@ff/shared';
@@ -24,6 +23,7 @@ import { Status } from '@/components/ui/status';
 import { Tabs } from '@/components/ui/tabs';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
+import { BOOKING_STATUS_TONE } from './booking-status';
 
 /**
  * The Booking List — §6.2, one component for both menu items.
@@ -56,22 +56,6 @@ const TAB_FOR: Record<string, string> = {
   'DOCUMENTATION.BL_PRINT.VIEW': 'bl',
 };
 
-const TONE: Record<ShipmentStatus, 'active' | 'pending' | 'inactive' | 'overdue'> = {
-  BOOKING_RECEIVED: 'pending',
-  VESSEL_PROPOSED: 'pending',
-  APPROVED_FOR_SHIPMENT: 'active',
-  REJECTED: 'overdue',
-  SO_ISSUED: 'active',
-  SO_SKIPPED: 'active',
-  PART_RECEIVED: 'pending',
-  CARGO_RECEIVED: 'active',
-  ADVISED: 'active',
-  BL_DRAFTED: 'active',
-  BL_ISSUED: 'active',
-  BL_SKIPPED: 'active',
-  SHORT_CLOSED: 'inactive',
-  CANCELLED: 'overdue',
-};
 
 interface Meta {
   page: number;
@@ -255,7 +239,7 @@ export function ShipmentBookingList({ mode }: { mode: 'SEA' | 'AIR' }) {
         header: 'Status',
         sortable: true,
         cell: (r) => (
-          <Status tone={TONE[r.status]}>{SHIPMENT_STATUS_LABEL[r.status]}</Status>
+          <Status tone={BOOKING_STATUS_TONE[r.status]}>{SHIPMENT_STATUS_LABEL[r.status]}</Status>
         ),
       },
     ],

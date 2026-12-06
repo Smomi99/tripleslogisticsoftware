@@ -55,7 +55,9 @@ export function errorHandler(
         message:
           code === 'LIMIT_FILE_SIZE'
             ? 'That file is larger than 10 MB.'
-            : 'That upload could not be accepted.',
+            : code === 'LIMIT_FILE_COUNT'
+              ? 'That is too many files at once.'
+              : 'That upload could not be accepted.',
       },
     };
     res.status(400).json(body);

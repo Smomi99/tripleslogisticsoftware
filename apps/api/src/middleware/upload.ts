@@ -19,3 +19,18 @@ export const uploadSingle: RequestHandler = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
 }).single('file');
+
+/**
+ * Up to `max` files in one request, all under the same field name, with the
+ * same size limit each and the same reason for holding them in memory.
+ *
+ * `defParamCharset`: the names are shown back to the person ("…" is locked with
+ * a password), and multer reads them as Latin-1 unless told otherwise.
+ */
+export function uploadUpTo(max: number): RequestHandler {
+  return multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: max },
+    defParamCharset: 'utf8',
+  }).array('file', max);
+}

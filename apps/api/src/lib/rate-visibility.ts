@@ -52,8 +52,17 @@ export function visibleLine(line: RateLineDto, showBuyPrice: boolean): RateLineD
   };
 }
 
+/**
+ * Remarks go with the buy price. They are the buyer's own note of what the
+ * carrier offered — a minimum, a price for a size with no column, a surcharge
+ * for hanging garments — so they carry costs in words (2026-12-03).
+ */
 export function visibleRate(rate: FreightRateDto, showBuyPrice: boolean): FreightRateDto {
-  return { ...rate, lines: rate.lines.map((l) => visibleLine(l, showBuyPrice)) };
+  return {
+    ...rate,
+    remarks: showBuyPrice ? rate.remarks : null,
+    lines: rate.lines.map((l) => visibleLine(l, showBuyPrice)),
+  };
 }
 
 export function visibleRates(rates: FreightRateDto[], showBuyPrice: boolean): FreightRateDto[] {

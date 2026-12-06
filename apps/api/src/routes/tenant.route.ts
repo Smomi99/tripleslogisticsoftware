@@ -6,6 +6,7 @@ import { HttpError } from '../lib/http-error';
 import { resolveTenant } from '../middleware/resolve-tenant';
 import { adminRouter } from './admin.route';
 import { agentRouter } from './agent.route';
+import { assistantRouter } from './assistant.route';
 import { agentPriceEmailRouter } from './agent-price-email.route';
 import {
   agentInquiryRouter,
@@ -21,7 +22,9 @@ import { customerGroupRouter } from './customer-group.route';
 import { customerPriceEmailRouter } from './customer-price-email.route';
 import { employeeRouter } from './employee.route';
 import { currencyRouter } from './currency.route';
+import { freightRateAiRouter } from './freight-rate-ai.route';
 import { freightRateRouter } from './freight-rate.route';
+import { inquiryAiRouter } from './inquiry-ai.route';
 import { inquiryRouter } from './inquiry.route';
 import { quotationRouter } from './quotation.route';
 import { shipmentRouter } from './shipment.route';
@@ -29,6 +32,7 @@ import { shipmentScheduleRouter } from './shipment-schedule.route';
 import { shippingOrderRouter } from './shipping-order.route';
 import { cargoReceiptRouter } from './cargo-receipt.route';
 import { shipmentAdviseRouter } from './shipment-advise.route';
+import { blDraftAiRouter } from './bl-draft-ai.route';
 import { blDraftRouter } from './bl-draft.route';
 import { blSkipRouter } from './bl-skip.route';
 import { blPrintRouter } from './bl-print.route';
@@ -96,6 +100,8 @@ tenantRouter.use('/setting', rateLookupRouter);
 // docs/DESIGN-UPDATE-2026-10-04.md §5: before the rate router, which owns /purchase.
 tenantRouter.use('/purchase/tariffs', tariffRouter);
 tenantRouter.use('/purchase', freightRateRouter);
+// "Fill from message": reads a carrier's offer into the add row; saves nothing.
+tenantRouter.use('/purchase', freightRateAiRouter);
 
 // Sales — inquiry capture (MODULE_PURCHASE_SALES §5.4).
 // docs/DESIGN-UPDATE-2026-10-04.md §6: before the two routers that own /sales.
@@ -103,6 +109,8 @@ tenantRouter.use('/sales/local-sales', localSalesRouter);
 // docs/DESIGN-UPDATE-2026-10-28.md §1, Menu D10.
 tenantRouter.use('/sales/business-matrix', businessMatrixRouter);
 tenantRouter.use('/sales', inquiryRouter);
+// "Fill from message": reads a pasted message into the form; saves nothing.
+tenantRouter.use('/sales', inquiryAiRouter);
 tenantRouter.use('/cs', quotationRouter);
 // Customer Service — the shipment file (MODULE_BOOKING_CARGO.md §6.1).
 tenantRouter.use('/cs', shipmentRouter);
@@ -127,6 +135,8 @@ tenantRouter.use('/ops', vgmEgmRouter);
 // Documentation (docs/MODULE_DOCUMENTATION.md).
 tenantRouter.use('/documentation', shipmentAdviseRouter);
 tenantRouter.use('/documentation', blDraftRouter);
+// Fill from shipping instruction (owner, 2026-12-06): reads, saves nothing.
+tenantRouter.use('/documentation', blDraftAiRouter);
 // An import's Skip BL, the agent's BL uploaded instead (owner, 2026-12-01).
 tenantRouter.use('/documentation', blSkipRouter);
 // BL Print (Menu K7) — MODULE_DOCUMENTATION §13.
@@ -183,6 +193,9 @@ tenantRouter.use('/admin', adminRouter);
 // The Overview — the first screen after sign-in. Each of its sections is
 // guarded by the permission of the screen whose figure it repeats.
 tenantRouter.use('/overview', overviewRouter);
+
+// The Assistant: a question becomes a search on one list; it reads no rows.
+tenantRouter.use('/assistant', assistantRouter);
 
 interface TenantContextPayload {
   id: string;

@@ -4,6 +4,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ChevronDown, Menu, Search } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
+import { AssistantButton } from '@/components/ai/assistant';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -86,6 +87,8 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
       </nav>
 
       <div className="flex shrink-0 items-center gap-3">
+        <AssistantButton />
+
         <div className="relative hidden xl:block">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-steel"

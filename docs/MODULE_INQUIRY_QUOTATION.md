@@ -373,6 +373,9 @@ The **Required container grid** is the heart of the form — one row per size:
 Show FCL size rows when `Loading Type = FCL`, the LCL row when LCL, the Air row when
 `Shipment Type = AIR`. Rows the user leaves blank are not persisted.
 
+On an FCL size, **Weight and Target Price are for one container**, not for all of that size (owner,
+2026-12-03): 2 × 40HC at 25,000 kg each is Qty 2, Weight 25,000.
+
 `Share to Agent / Carrier` appears **only when movement = Inbound**, listing agents whose country
 matches the POL country, with their PIC and email prefilled and editable. Cross Border lists the
 agents tagged with the "Cross Border" expert area instead (§5.1).

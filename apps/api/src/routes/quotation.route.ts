@@ -349,8 +349,12 @@ function currencyTotals(
  * The employee id comes from the user row rather than the token, the same way
  * the inquiry's own scope clause reads it — a token outlives a reassignment.
  */
-async function scopeFor(db: TenantDb, auth: AuthContext): Promise<Prisma.QuotationWhereInput> {
-  if (auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`)) return {};
+/**
+ * The quotations a person may see — or, with `own`, only their own even when
+ * they may see everyone's: the ones they made, or sold through the inquiry.
+ */
+async function scopeFor(db: TenantDb, auth: AuthContext, own = false): Promise<Prisma.QuotationWhereInput> {
+  if (!own && (auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`))) return {};
 
   const user = await db.user.findFirst({
     where: { id: auth.userId },
@@ -746,21 +750,44 @@ quotationRouter.get('/quotations', requirePermission(`${FEATURE}.VIEW`), async (
   const auth = req.auth!;
   const query = quotationListQuerySchema.parse(req.query);
 
+  const filterDay = (value: string | undefined) => (value === undefined || value === '' ? null : new Date(value));
+  const validFrom = filterDay(query.validFrom);
+  const validTo = filterDay(query.validTo);
+
+  /*
+   * The row scope and the search are both an OR, so each is its own entry
+   * under AND. Spread side by side, the search's OR replaced the scope's, and
+   * a salesperson without VIEW_ALL who typed a customer's name saw every
+   * salesperson's quotations for that customer.
+   */
   const buildWhere = async (db: TenantDb): Promise<Prisma.QuotationWhereInput> => ({
     deletedAt: null,
-    ...(await scopeFor(db, auth)),
+    AND: [
+      await scopeFor(db, auth, query.mine === true),
+      query.search === undefined || query.search === ''
+        ? {}
+        : {
+            OR: [
+              { code: { contains: query.search, mode: 'insensitive' } },
+              { inquiry: { code: { contains: query.search, mode: 'insensitive' } } },
+              { customer: { name: { contains: query.search, mode: 'insensitive' } } },
+            ],
+          },
+    ],
     ...(query.status === undefined ? {} : { status: query.status }),
     ...(query.customerId === undefined
       ? {}
       : { customerId: parseId(query.customerId, 'customer') }),
-    ...(query.search === undefined || query.search === ''
+    ...(query.polId === undefined ? {} : { polId: BigInt(query.polId) }),
+    ...(query.podId === undefined ? {} : { podId: BigInt(query.podId) }),
+    ...(query.salesmanId === undefined ? {} : { inquiry: { salesmanId: BigInt(query.salesmanId) } }),
+    ...(validFrom === null && validTo === null
       ? {}
       : {
-          OR: [
-            { code: { contains: query.search, mode: 'insensitive' } },
-            { inquiry: { code: { contains: query.search, mode: 'insensitive' } } },
-            { customer: { name: { contains: query.search, mode: 'insensitive' } } },
-          ],
+          validityDate: {
+            ...(validFrom === null ? {} : { gte: validFrom }),
+            ...(validTo === null ? {} : { lte: validTo }),
+          },
         }),
   });
 

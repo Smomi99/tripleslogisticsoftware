@@ -49,7 +49,7 @@ import { recordAudit } from '../lib/audit';
 import { CODE_RETRY_LIMIT, isUniqueViolation } from '../lib/codes';
 import { isoCurrency } from '../lib/currency-label';
 import { Prisma } from '../generated/prisma/client';
-import { env } from '../config/env';
+import { AI_CONFIG, env } from '../config/env';
 import { HttpError } from '../lib/http-error';
 import { notifyInquiry } from '../lib/inquiry-notify';
 import { appliesTo, localChargeInclude, localChargeToDto, setRateCharges } from '../lib/inquiry-rate-charges';
@@ -317,6 +317,12 @@ export interface InquiryFormOptions {
   defaultSalesmanId: string | null;
   canSetOutcome: boolean;
   canViewAll: boolean;
+  /**
+   * Whether "Fill from message" is set up on this server. The form shows the
+   * button only when it is; the read route refuses with the same rule, so this
+   * is presentation, not enforcement.
+   */
+  aiEnabled: boolean;
 }
 
 inquiryRouter.get('/inquiry-options', requirePermission(`${FEATURE}.VIEW`), async (req, res) => {
@@ -429,6 +435,7 @@ inquiryRouter.get('/inquiry-options', requirePermission(`${FEATURE}.VIEW`), asyn
       ...data,
       canSetOutcome: auth.isSuperadmin || auth.permissions.has(`${FEATURE}.SET_OUTCOME`),
       canViewAll: auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`),
+      aiEnabled: AI_CONFIG !== null,
     },
   };
   res.json(payload);

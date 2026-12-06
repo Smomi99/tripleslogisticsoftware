@@ -128,6 +128,24 @@ const envSchema = z.object({
   MAIL_FROM: optional(z.string().min(1)),
   /** Shown in the email so the recipient can find the inquiry. */
   APP_URL: optional(z.string().url()),
+
+  /**
+   * AI reading (OpenRouter). Nothing is sent to an AI service unless
+   * OPENROUTER_API_KEY is set — the same rule as mail: a developer machine
+   * without a key must neither fail to boot nor quietly try to reach one.
+   *
+   * The key never appears in a log line or an error message.
+   *
+   * AI_MODEL is tried first and AI_FALLBACK_MODEL second, both OpenRouter model
+   * ids; a blank value takes the default in resolveAiConfig. AI_DATA_COLLECTION
+   * decides whether OpenRouter may route a message to a provider that stores or
+   * trains on prompts. `deny` is the default because the messages are
+   * customers' commercial requests.
+   */
+  OPENROUTER_API_KEY: optional(z.string().min(1)),
+  AI_MODEL: optional(z.string().min(1)),
+  AI_FALLBACK_MODEL: optional(z.string().min(1)),
+  AI_DATA_COLLECTION: optional(z.enum(['deny', 'allow'])),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -248,6 +266,49 @@ export function resolveMailConfig(source: MailEnv): MailConfig | null {
 }
 
 export const MAIL_CONFIG: MailConfig | null = resolveMailConfig(env);
+
+export interface AiConfig {
+  apiKey: string;
+  /** OpenRouter model id tried first. */
+  model: string;
+  /** Tried when the first fails or answers nonsense; null turns the retry off. */
+  fallbackModel: string | null;
+  /** `deny` keeps messages away from providers that store or train on them. */
+  dataCollection: 'deny' | 'allow';
+}
+
+export interface AiEnv {
+  OPENROUTER_API_KEY?: string | undefined;
+  AI_MODEL?: string | undefined;
+  AI_FALLBACK_MODEL?: string | undefined;
+  AI_DATA_COLLECTION?: 'deny' | 'allow' | undefined;
+}
+
+/** MiniMax M3.1 Flash first, NVIDIA Nemotron 3.5 Super VL behind it (owner, 2026-12-02). */
+export const DEFAULT_AI_MODEL = 'minimax/minimax-m3.1-flash';
+export const DEFAULT_AI_FALLBACK_MODEL = 'nvidia/nemotron-3.5-super-vl';
+
+/**
+ * Null when AI reading is not configured, which is the normal state on a
+ * machine without a key. Callers hide the feature rather than failing.
+ *
+ * A pure function for the same reason resolveMailConfig is one: it decides
+ * whether anything leaves the building, so the rule is worth testing alone.
+ */
+export function resolveAiConfig(source: AiEnv): AiConfig | null {
+  if (source.OPENROUTER_API_KEY === undefined) return null;
+  const model = source.AI_MODEL ?? DEFAULT_AI_MODEL;
+  const fallback = source.AI_FALLBACK_MODEL ?? DEFAULT_AI_FALLBACK_MODEL;
+  return {
+    apiKey: source.OPENROUTER_API_KEY,
+    model,
+    // Asking for the same model twice would only double the wait.
+    fallbackModel: fallback === model ? null : fallback,
+    dataCollection: source.AI_DATA_COLLECTION ?? 'deny',
+  };
+}
+
+export const AI_CONFIG: AiConfig | null = resolveAiConfig(env);
 
 export interface S3Config {
   bucket: string;

@@ -7,6 +7,7 @@
  */
 export * from './accounts';
 export * from './api';
+export * from './assistant';
 export * from './auth';
 export * from './bb-report';
 export * from './business-matrix';
@@ -31,6 +32,10 @@ export * from './freight-rate';
 export * from './inbound';
 export * from './income-statement';
 export * from './inquiry';
+export * from './ai-read';
+export * from './inquiry-ai';
+export * from './rate-ai';
+export * from './bl-ai';
 export * from './ledger';
 export * from './local-sales';
 export * from './milestone';

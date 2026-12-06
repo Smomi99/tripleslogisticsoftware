@@ -2,6 +2,10 @@
 
 import {
   type InquiryDto,
+  carryToLaterRoutes,
+  settleRouteField,
+  type InquiryReadResultDto,
+  inquiryReadRouteLabel,
   INQUIRY_STATUS_TONE,
   INQUIRY_TAB_LABEL,
   INQUIRY_TAB_STATUSES,
@@ -15,11 +19,13 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input, Select } from '@/components/ui/field';
+import { InquiryAiNotice, InquiryAiPaste } from '@/components/sales/inquiry-ai';
 import { InquiryForm } from '@/components/sales/inquiry-form';
 import { PageHeader } from '@/components/ui/form-layout';
 import { Modal } from '@/components/ui/modal';
@@ -51,6 +57,8 @@ interface InquiryOptions {
   salesmen: LookupOption[];
   canViewAll: boolean;
   canSetOutcome: boolean;
+  /** Whether "Fill from message" is set up on the server. */
+  aiEnabled: boolean;
 }
 
 const SHIPMENT_LABEL: Record<string, string> = { SEA: 'Sea', AIR: 'Air' };
@@ -121,6 +129,42 @@ export default function InquiryListPage() {
   const [pricing, setPricing] = useState<InquiryDto | null>(null);
   /** null closed · 'new' raising · an inquiry editing that one. */
   const [formFor, setFormFor] = useState<InquiryDto | 'new' | null>(null);
+  /** The paste dialog. */
+  const [pasting, setPasting] = useState(false);
+  /**
+   * What a pasted message was read into, and which of its routes the form
+   * holds. One route is one inquiry, so a message with three routes is three
+   * forms, opened one after another.
+   */
+  const [aiFlow, setAiFlow] = useState<{ result: InquiryReadResultDto; index: number } | null>(
+    null,
+  );
+  /** Bumped per opening, so the form remounts and seeds itself from the new values. */
+  const [formSeed, setFormSeed] = useState(0);
+
+  /** Opens the New inquiry form, empty or filled from a read message. */
+  function openNewForm(read: InquiryReadResultDto | null): void {
+    setAiFlow(read === null ? null : { result: read, index: 0 });
+    setFormSeed((seed) => seed + 1);
+    setFormFor('new');
+  }
+
+  /** Moves the form on to the route after `index`, or closes it after the last. */
+  function openRouteAfter(result: InquiryReadResultDto, index: number): void {
+    const next = result.drafts[index + 1];
+    if (next === undefined) {
+      setFormFor(null);
+      setAiFlow(null);
+      return;
+    }
+    setAiFlow({ result, index: index + 1 });
+    setFormSeed((seed) => seed + 1);
+    toast.info(`Route ${index + 2} of ${result.drafts.length}: ${inquiryReadRouteLabel(next)}`);
+  }
+
+  /** The route the open form was filled from, when it was. */
+  const aiDraft =
+    formFor === 'new' && aiFlow !== null ? (aiFlow.result.drafts[aiFlow.index] ?? null) : null;
 
   useEffect(() => {
     void authorizedRequest<InquiryOptions>('/api/tenant/sales/inquiry-options')
@@ -237,7 +281,14 @@ export default function InquiryListPage() {
         description="Every customer request on the board. Price it, follow it up, and turn it into a quotation."
         action={
           can('SALES.INQUIRY.CREATE') ? (
-            <Button onClick={() => setFormFor('new')}>+ New inquiry</Button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {options?.aiEnabled === true && (
+                <Button variant="secondary" onClick={() => setPasting(true)}>
+                  Fill from message
+                </Button>
+              )}
+              <Button onClick={() => openNewForm(null)}>+ New inquiry</Button>
+            </div>
           ) : null
         }
       />
@@ -457,7 +508,7 @@ export default function InquiryListPage() {
               description="Raise an inquiry to start working the pipeline. Won ones, and lost, expired or cancelled ones, are in their own tabs."
               action={
                 can('SALES.INQUIRY.CREATE') ? (
-                  <Button onClick={() => setFormFor('new')}>+ New inquiry</Button>
+                  <Button onClick={() => openNewForm(null)}>+ New inquiry</Button>
                 ) : null
               }
             />
@@ -482,7 +533,13 @@ export default function InquiryListPage() {
         open={formFor !== null}
         onOpenChange={(open) => !open && setFormFor(null)}
         size="wide"
-        title={formFor === 'new' || formFor === null ? 'New inquiry' : `Edit ${formFor.code}`}
+        title={
+          formFor === 'new' || formFor === null
+            ? aiFlow !== null && aiDraft !== null && aiFlow.result.drafts.length > 1
+              ? `New inquiry (${aiFlow.index + 1} of ${aiFlow.result.drafts.length})`
+              : 'New inquiry'
+            : `Edit ${formFor.code}`
+        }
         description={
           formFor === 'new' || formFor === null
             ? 'Capture what the customer asked for. The number is assigned on save.'
@@ -490,19 +547,91 @@ export default function InquiryListPage() {
         }
       >
         {formFor !== null && (
-          <InquiryForm
-            // Remounts between rows, so an edit never opens on the last one's
-            // values — the form seeds its state from props on mount.
-            key={formFor === 'new' ? 'new' : formFor.id}
-            inquiry={formFor === 'new' ? null : formFor}
-            onSaved={() => {
-              setFormFor(null);
-              void list.reload();
-            }}
-            onCancel={() => setFormFor(null)}
-          />
+          <>
+            {aiFlow !== null && aiDraft !== null && (
+              <InquiryAiNotice
+                result={aiFlow.result}
+                index={aiFlow.index}
+                canAddCustomer={can('CRM.CUSTOMER.CREATE')}
+                onSkip={() => openRouteAfter(aiFlow.result, aiFlow.index)}
+              />
+            )}
+            <InquiryForm
+              // Remounts between rows, so an edit never opens on the last one's
+              // values — the form seeds its state from props on mount. The seed
+              // does the same between a blank form, one filled from a message,
+              // and each next route of that message.
+              key={formFor === 'new' ? `new-${formSeed}` : formFor.id}
+              inquiry={formFor === 'new' ? null : formFor}
+              {...(aiFlow !== null && aiDraft !== null
+                ? {
+                    prefill: aiDraft.prefill,
+                    suggestedCustomer: aiFlow.result.newCustomer,
+                    // A customer added on this route is the customer of the rest.
+                    onCustomerCreated: (customer: { id: string }) =>
+                      setAiFlow((flow) =>
+                        flow === null
+                          ? null
+                          : {
+                              ...flow,
+                              result: carryToLaterRoutes(flow.result, flow.index, {
+                                customerId: customer.id,
+                              }),
+                            },
+                      ),
+                    suggestedPorts: aiDraft.newPorts,
+                    // A port added here is settled on this route, and handed to
+                    // any later route that names the same place.
+                    onPortCreated: (field: 'polId' | 'podId', port: { id: string }) =>
+                      setAiFlow((flow) =>
+                        flow === null
+                          ? null
+                          : {
+                              ...flow,
+                              result: settleRouteField(
+                                carryToLaterRoutes(
+                                  flow.result,
+                                  flow.index,
+                                  field === 'polId' ? { polId: port.id } : { podId: port.id },
+                                ),
+                                flow.index,
+                                field,
+                              ),
+                            },
+                      ),
+                  }
+                : {})}
+              onSaved={(saved) => {
+                void list.reload();
+                if (aiFlow !== null && aiDraft !== null) {
+                  // The next route takes the customer and the ports the person
+                  // settled on here, where it shares them.
+                  openRouteAfter(
+                    carryToLaterRoutes(aiFlow.result, aiFlow.index, {
+                      customerId: saved.customerId,
+                      polId: saved.polId,
+                      podId: saved.podId,
+                    }),
+                    aiFlow.index,
+                  );
+                  return;
+                }
+                setFormFor(null);
+              }}
+              onCancel={() => setFormFor(null)}
+            />
+          </>
         )}
       </Modal>
+
+      <InquiryAiPaste
+        open={pasting}
+        onClose={() => setPasting(false)}
+        onRead={(result) => {
+          setPasting(false);
+          openNewForm(result);
+        }}
+      />
 
       <ViewDrawer
         inquiry={viewing}
