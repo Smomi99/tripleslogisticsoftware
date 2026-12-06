@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Modal } from '@/components/ui/modal';
+import { ConfirmDialog, Modal } from '@/components/ui/modal';
 import { Status } from '@/components/ui/status';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
@@ -56,7 +56,7 @@ export function PriceDrawer({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const { authorizedList, authorizedRequest } = useSession();
+  const { authorizedList, authorizedRequest, can } = useSession();
   const [matches, setMatches] = useState<InquiryRateMatchDto[]>([]);
   const [attached, setAttached] = useState<InquiryRateDto[]>([]);
   const [options, setOptions] = useState<InquiryChargeOptionsDto | null>(null);
@@ -64,6 +64,8 @@ export function PriceDrawer({
   const [picked, setPicked] = useState<Map<string, ChargeDraft>>(new Map());
   const [pickErrors, setPickErrors] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Editing | null>(null);
+  /** The attached box waiting on "Remove this rate?". */
+  const [toRemove, setToRemove] = useState<InquiryRateDto | null>(null);
   const [isLoading, setLoading] = useState(false);
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export function PriceDrawer({
     setPicked(new Map());
     setPickErrors({});
     setEditing(null);
+    setToRemove(null);
     histories.current = new Map();
     void load(inquiry.id);
   }, [inquiry, load]);
@@ -124,6 +127,9 @@ export function PriceDrawer({
 
   const attachedLineIds = new Set(attached.map((a) => a.rateLineId));
   const settled = inquiry.status === 'WON';
+  // The Price button needs PRICE_CHECK only; changing what is attached needs
+  // ATTACH_PRICE, and a control the user lacks is hidden (§7).
+  const mayRemove = !settled && can('SALES.INQUIRY.ATTACH_PRICE');
 
   function pick(lineId: string, on: boolean, draft: ChargeDraft): void {
     const next = new Map(picked);
@@ -185,6 +191,26 @@ export function PriceDrawer({
       onChanged();
     } catch (caught) {
       toast.error(caught instanceof ApiError ? caught.message : 'Could not save the charges.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(): Promise<void> {
+    if (inquiry === null || toRemove === null) return;
+    setSaving(true);
+    try {
+      const next = await authorizedRequest<InquiryRateDto[]>(
+        `/api/tenant/sales/inquiries/${inquiry.id}/rates/${toRemove.id}`,
+        { method: 'DELETE' },
+      );
+      toast.success('Rate removed');
+      if (editing?.inquiryRateId === toRemove.id) setEditing(null);
+      setAttached(next);
+      setToRemove(null);
+      onChanged();
+    } catch (caught) {
+      toast.error(caught instanceof ApiError ? caught.message : 'Could not remove the rate.');
     } finally {
       setSaving(false);
     }
@@ -274,6 +300,16 @@ export function PriceDrawer({
                             onClick={() => void select(row.id)}
                           >
                             Quote this
+                          </Button>
+                        )}
+                        {mayRemove && (
+                          <Button
+                            variant="destructive"
+                            size="inline"
+                            disabled={isSaving}
+                            onClick={() => setToRemove(row)}
+                          >
+                            Remove
                           </Button>
                         )}
                       </span>
@@ -450,6 +486,29 @@ export function PriceDrawer({
           </Button>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={toRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setToRemove(null);
+        }}
+        title="Remove this rate?"
+        message={
+          toRemove === null
+            ? ''
+            : `${toRemove.carrierName} · ${toRemove.tierLabel} at ${toRemove.currencyCode} ${toRemove.quotedPrice} comes off this inquiry, with its charges.${
+                toRemove.isSelected
+                  ? attached.length > 1
+                    ? ' It is the quoted rate, so the cheapest rate left becomes the quote.'
+                    : ' It is the only rate attached, so the inquiry will have no quoted price.'
+                  : ''
+              } You can attach it again from the list below.`
+        }
+        confirmLabel="Remove"
+        destructive
+        isPending={isSaving}
+        onConfirm={() => void remove()}
+      />
     </Modal>
   );
 }

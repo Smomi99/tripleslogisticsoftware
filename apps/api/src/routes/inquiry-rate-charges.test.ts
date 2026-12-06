@@ -61,6 +61,7 @@ function as(token: string) {
     get: (p: string) => headers(request(app).get(p)),
     post: (p: string) => headers(request(app).post(p)),
     put: (p: string) => headers(request(app).put(p)),
+    delete: (p: string) => headers(request(app).delete(p)),
   };
 }
 
@@ -343,6 +344,7 @@ const extra = (amount: string, currencyId = currencyA, id?: string) => ({
 interface AttachedRow {
   id: string;
   rateLineId: string;
+  isSelected: boolean;
   freightPrice: string;
   quotedPrice: string;
   charges: { id: string; localChargeId: string | null; amount: string; side: string | null }[];
@@ -361,6 +363,7 @@ describe('Charges — permissions', () => {
     expect((await viewer.get(path('/charge-options'))).status).toBe(403);
     expect((await viewer.put(path('/rates/1/charges')).send({})).status).toBe(403);
     expect((await viewer.get(path(`/rate-lines/${line20}/price-history`))).status).toBe(403);
+    expect((await viewer.delete(path('/rates/1'))).status).toBe(403);
   });
 });
 
@@ -488,6 +491,94 @@ describe('Charges — changed after attaching', () => {
     await owner.inquiry.update({ where: { id: BigInt(inquiryId) }, data: { status: 'WON' } });
     const res = await as(tokenSales).put(path(`/rates/${row!.id}/charges`)).send({});
     expect(res.status).toBe(409);
+  });
+});
+
+describe('Removing an attached rate (owner, 2026-12-06)', () => {
+  it('takes a rate that is not quoted off softly, with its charges, and leaves the quote alone', async () => {
+    const rows = await attach({
+      lines: [
+        { rateLineId: line20.toString(), localChargeIds: ids(thc20) },
+        { rateLineId: line40.toString(), localChargeIds: ids(thc40) },
+      ],
+    });
+    const quoted = rows.find((r) => r.rateLineId === line20.toString())!;
+    const other = rows.find((r) => r.rateLineId === line40.toString())!;
+
+    const res = await as(tokenSales).delete(path(`/rates/${other.id}`));
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(200);
+    expect(res.body.data.map((r: AttachedRow) => r.id)).toEqual([quoted.id]);
+
+    const inquiry = await as(tokenSales).get(path());
+    expect(inquiry.body.data.quotedPrice).toBe('1165.0000');
+
+    const row = await owner.inquiryRate.findUniqueOrThrow({ where: { id: BigInt(other.id) } });
+    expect(row.deletedAt).not.toBeNull();
+    expect(row.isActive).toBe(false);
+    const charge = await owner.inquiryRateCharge.findUniqueOrThrow({
+      where: { id: BigInt(other.charges[0]!.id) },
+    });
+    expect(charge.deletedAt).not.toBeNull();
+  });
+
+  it('moves the quote to the cheapest rate left when the quoted one goes', async () => {
+    const rows = await attach({
+      lines: [{ rateLineId: line20.toString() }, { rateLineId: line40.toString() }],
+    });
+    const quoted = rows.find((r) => r.rateLineId === line20.toString())!;
+    const res = await as(tokenSales).delete(path(`/rates/${quoted.id}`));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].rateLineId).toBe(line40.toString());
+    expect(res.body.data[0].isSelected).toBe(true);
+
+    const inquiry = await as(tokenSales).get(path());
+    expect(inquiry.body.data.quotedPrice).toBe('2100.0000');
+  });
+
+  it('clears the quoted price when the last rate goes', async () => {
+    const [row] = await attach({ lines: [{ rateLineId: line20.toString() }] });
+    const res = await as(tokenSales).delete(path(`/rates/${row!.id}`));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
+
+    const inquiry = await as(tokenSales).get(path());
+    expect(inquiry.body.data.quotedPrice).toBeNull();
+    expect((await as(tokenViewer).get(path('/quote-breakdown'))).body.data).toBeNull();
+  });
+
+  it('can be attached again, with only the charges chosen this time', async () => {
+    const [first] = await attach({
+      lines: [{ rateLineId: line20.toString(), localChargeIds: ids(thc20, docs) }],
+    });
+    await as(tokenSales).delete(path(`/rates/${first!.id}`));
+
+    const [again] = await attach({
+      lines: [{ rateLineId: line20.toString(), localChargeIds: ids(thc20) }],
+    });
+    expect(again!.id).toBe(first!.id);
+    expect(again!.charges).toHaveLength(1);
+    expect(again!.quotedPrice).toBe('1165.0000');
+    const inquiry = await as(tokenSales).get(path());
+    expect(inquiry.body.data.quotedPrice).toBe('1165.0000');
+  });
+
+  it('refuses a rate that is not on this inquiry, or already removed', async () => {
+    const [row] = await attach({ lines: [{ rateLineId: line20.toString() }] });
+    expect((await as(tokenSales).delete(path(`/rates/${row!.id}`))).status).toBe(200);
+    const again = await as(tokenSales).delete(path(`/rates/${row!.id}`));
+    expect(again.status).toBe(404);
+    expect(again.body.error.message).toBe('That rate is not attached to this inquiry.');
+    expect((await as(tokenSales).delete(path('/rates/999999999'))).status).toBe(404);
+  });
+
+  it('refuses once the inquiry is WON', async () => {
+    const [row] = await attach({ lines: [{ rateLineId: line20.toString() }] });
+    await owner.inquiry.update({ where: { id: BigInt(inquiryId) }, data: { status: 'WON' } });
+    const res = await as(tokenSales).delete(path(`/rates/${row!.id}`));
+    expect(res.status).toBe(409);
+    const kept = await owner.inquiryRate.findUniqueOrThrow({ where: { id: BigInt(row!.id) } });
+    expect(kept.deletedAt).toBeNull();
   });
 });
 

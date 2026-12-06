@@ -2183,8 +2183,7 @@ inquiryRouter.post(
 
 /**
  * Changes what an attached container carries — ticks a charge in or out, adds
- * or edits an extra — and re-prices it. The only way to correct a charge after
- * attaching, since an attached rate cannot be detached.
+ * or edits an extra — and re-prices it.
  */
 inquiryRouter.put(
   '/inquiries/:id/rates/:inquiryRateId/charges',
@@ -2259,6 +2258,73 @@ inquiryRouter.post(
         where: { id: target.id },
         data: { isSelected: true, updatedBy: auth.userId },
       });
+      await syncQuotedPrice(db, auth, id);
+      return attachedRates(db, id);
+    });
+
+    const payload: ApiSuccess<InquiryRateDto[]> = { success: true, data: rows };
+    res.json(payload);
+  },
+);
+
+/**
+ * Takes an attached rate off the inquiry (owner, 2026-12-06): a box attached by
+ * mistake, or a carrier the customer will not take. Soft, with its charges
+ * (§4 rule 3); attaching the same line again revives the row and starts its
+ * charges afresh. Removing the quoted one moves the quote to the cheapest left,
+ * the rule attaching follows; removing the last clears the quoted price. Same
+ * permission as attaching: whoever may put a rate on may take it off.
+ */
+inquiryRouter.delete(
+  '/inquiries/:id/rates/:inquiryRateId',
+  requirePermission(`${FEATURE}.ATTACH_PRICE`),
+  async (req, res) => {
+    const auth = req.auth!;
+    const id = parseId(req.params.id, 'inquiry');
+    const inquiryRateId = parseId(req.params.inquiryRateId, 'attached rate');
+
+    const rows = await withTenant(auth.tenantId, async (db) => {
+      const inquiry = await findScopedInquiry(db, auth, id);
+      if (inquiry.status === 'WON') {
+        throw HttpError.conflict(`${inquiry.code} is marked WON. Its pricing is settled.`);
+      }
+      const target = await db.inquiryRate.findFirst({
+        where: { id: inquiryRateId, inquiryId: id, deletedAt: null },
+        select: { id: true, isSelected: true },
+      });
+      if (target === null) throw HttpError.notFound('That rate is not attached to this inquiry.');
+
+      const now = new Date();
+      // One at a time rather than updateMany, so each charge's removal reaches
+      // the audit trail (§4 rule 7).
+      const charges = await db.inquiryRateCharge.findMany({
+        where: { inquiryRateId: target.id, deletedAt: null },
+        select: { id: true },
+      });
+      for (const charge of charges) {
+        await db.inquiryRateCharge.update({
+          where: { id: charge.id },
+          data: { deletedAt: now, isActive: false, updatedBy: auth.userId },
+        });
+      }
+      await db.inquiryRate.update({
+        where: { id: target.id },
+        data: { deletedAt: now, isActive: false, isSelected: false, updatedBy: auth.userId },
+      });
+
+      if (target.isSelected) {
+        const cheapest = await db.inquiryRate.findFirst({
+          where: { inquiryId: id, deletedAt: null },
+          orderBy: { quotedPrice: 'asc' },
+          select: { id: true },
+        });
+        if (cheapest !== null) {
+          await db.inquiryRate.update({
+            where: { id: cheapest.id },
+            data: { isSelected: true, updatedBy: auth.userId },
+          });
+        }
+      }
       await syncQuotedPrice(db, auth, id);
       return attachedRates(db, id);
     });

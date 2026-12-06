@@ -234,7 +234,7 @@ Actions per row — each is a distinct permission:
 |---|---|
 | View | Read-only detail drawer |
 | Edit | Edit form; blocked once status is WON |
-| Price | Opens matching rates for that lane/mode/validity, lets the user attach one or more to the inquiry (`inquiry_rate`), and writes back Quoted Price |
+| Price | Opens matching rates for that lane/mode/validity, lets the user attach one or more to the inquiry (`inquiry_rate`), and writes back Quoted Price. An attached rate can be removed (owner, 2026-12-06): soft, with its charges, `ATTACH_PRICE`, not once WON; removing the quoted one moves the quote to the cheapest left, removing the last clears Quoted Price |
 | Follow Up(n) | Drawer listing follow-ups + add form. `n` is the live count from `inquiry_followup` |
 | Quote | Creates a quotation from the inquiry and sets status QUOTED |
 
