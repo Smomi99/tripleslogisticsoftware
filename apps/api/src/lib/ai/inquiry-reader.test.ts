@@ -663,6 +663,65 @@ describe('buildInquiryDrafts — the Required container grid', () => {
     ]);
   });
 
+  it('puts a 20ft on 20FT beside a 20FR, once, though the model listed it twice (owner, 2026-12-06)', () => {
+    const owners: ReaderCandidates = {
+      ...candidates,
+      containerSizes: [
+        { id: '311', code: '20FR', name: "20' Flat Rack" },
+        { id: '312', code: '20FT', name: '20 Feet' },
+        { id: '313', code: '40FT', name: '40 Feet' },
+        { id: '314', code: '40HC', name: "40' High Cube" },
+      ],
+    };
+    const draft = buildInquiryDrafts(
+      found({
+        shipmentType: 'SEA',
+        routes: [
+          route({
+            loadingType: 'FCL',
+            containers: [
+              box({ size: '20ft', quantity: 1 }),
+              box({ size: '20ft', weightKg: 12500, weightIsFor: 'ONE_CONTAINER' }),
+            ],
+          }),
+        ],
+      }),
+      owners,
+    ).drafts[0]!;
+    expect(draft.prefill.volumes).toEqual([
+      { volumeKind: 'FCL', containerSizeId: '312', quantity: '1', containerTypeId: '401', weightKg: '12500' },
+    ]);
+    expect(draft.notMatched.map((note) => note.text)).toEqual([
+      'Container type set to Dry: the message does not name one. Change it if the cargo needs another box.',
+    ]);
+  });
+
+  it('keeps two entries of one size apart when their figures disagree', () => {
+    const draft = fcl([
+      box({ size: '20GP', quantity: 1, weightKg: 12000, weightIsFor: 'ONE_CONTAINER' }),
+      box({ size: '20GP', weightKg: 15000, weightIsFor: 'ONE_CONTAINER' }),
+    ]);
+    expect(draft.prefill.volumes![0]!.weightKg).toBeUndefined();
+    expect(draft.notMatched.map((note) => note.text)).toContain(
+      'The message does not give every 20STD the same weight. The grid takes one per size, so it is only in Remarks.',
+    );
+  });
+
+  it('says a size it cannot place once, however often the model lists it', () => {
+    const draft = fcl([box({ size: '40ft', quantity: 1 }), box({ size: '40ft', weightKg: 20000 })]);
+    expect(draft.notMatched.map((note) => note.text)).toEqual([
+      'Container size "40ft" could be 40STD or 40HC. Choose it in the Required container grid.',
+    ]);
+  });
+
+  it('takes a reefer written only into the size as a reefer, not Dry', () => {
+    const draft = fcl([box({ size: '40RH', quantity: 1 })]);
+    expect(draft.prefill.volumes).toEqual([
+      { volumeKind: 'FCL', containerSizeId: '303', quantity: '1', containerTypeId: '402' },
+    ]);
+    expect(draft.notMatched).toEqual([]);
+  });
+
   it('asks for the type instead when the workspace has no Dry type', () => {
     const noDry: ReaderCandidates = {
       ...candidates,

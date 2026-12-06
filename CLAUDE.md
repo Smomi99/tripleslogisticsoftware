@@ -745,7 +745,10 @@ Once added, it is chosen on that route and handed to any later route naming the 
 **The Required container grid** (owner, 2026-12-02) is filled per route. FCL: each size the message
 asks for is matched to the workspace's container sizes by length and height ("40ft HC", "40' high
 cube", "40HQ" → 40HC); a size whose height decides and is not given ("40ft" with 40STD and 40HC
-both present) is left for the person. Quantity always; container type as the message names it,
+both present) is left for the person. A size written exactly as one of the workspace's codes is
+that one ("20ft" → 20FT, "40ft" → 40FT beside 40HC), and a box the message does not call a flat
+rack, reefer or open top never lands on a size that is one (20FR); one it does goes to that kind's
+size if there is one (owner, 2026-12-06). Quantity always; container type as the message names it,
 and **Dry when it names none** (owner, 2026-12-02) — said in a note so a forgotten reefer is
 caught; a workspace with no Dry type is asked instead. **Weight and target price are
 for one container** (owner, 2026-12-03), and the form, the inquiry view and the agent portal say so.

@@ -329,16 +329,54 @@ function sizeShape(text: string): { length: number | null; height: Height | null
   return { length: Number(found[1]), height };
 }
 
+/** The words that make a box something other than a dry one, and the kind each names. */
+const SPECIAL_KIND = new Map<string, string>([
+  ...['rf', 'rh', 're', 'rq', 'hr', 'reefer', 'refrigerated', 'nor', 'r2', 'r4', 'r5'].map(
+    (word): [string, string] => [word, 'reefer'],
+  ),
+  ...['ot', 'opentop', 'open'].map((word): [string, string] => [word, 'open top']),
+  ...['fr', 'flatrack', 'flat'].map((word): [string, string] => [word, 'flat rack']),
+  ...['tk', 'tank'].map((word): [string, string] => [word, 'tank']),
+]);
+
 /**
- * One of the workspace's container sizes, from how a message writes one.
- *
+ * The kind of box a size or a container type names — "20FR" and "Flat Rack" a
+ * flat rack, "40' reefer HC" and the lines' R5 a reefer — or null for a dry one.
+ */
+export function specialKind(text: string): string | null {
+  const words = normalizeName(text).split(' ');
+  const rest = /^(?:\d+)([a-z]+)$/.exec(words.join(''))?.[1] ?? '';
+  for (const word of [rest, ...words]) {
+    const kind = SPECIAL_KIND.get(word);
+    if (kind !== undefined) return kind;
+  }
+  return null;
+}
+
+/** A size that is not a dry box: "40RF", "20 OT", "40' reefer HC", and the lines' R2, R5. */
+export function isSpecialSize(text: string): boolean {
+  return specialKind(text) !== null;
+}
+
+/** What kind of box a workspace size is, by its code or else its name. */
+function kindOfSize(row: ContainerSizeRow): string | null {
+  return specialKind(row.code) ?? specialKind(row.name);
+}
+
+/** "20ft" and the size coded 20FT; "40' HC" and 40HC. */
+function sameWords(a: string, b: string): boolean {
+  return normalizeName(a).replace(/ /g, '') === normalizeName(b).replace(/ /g, '');
+}
+
+/**
  * Length must agree. Height decides between sizes of one length (40STD or
  * 40HC); when the message does not say it and the length has two sizes, the
  * person chooses — "40ft" is not a 40HC just because 40HCs are common. A size
- * whose own code says no height ("45FT") is taken when it is the only one of
- * its length.
+ * whose own code says no height ("40FT", "45FT") is taken when it is the only
+ * one of its length that does not say the other height: a "40GP" beside 40FT
+ * and 40HC is the 40FT.
  */
-export function matchContainerSize(text: string, sizes: readonly ContainerSizeRow[]): Match {
+function matchByShape(text: string, sizes: readonly ContainerSizeRow[]): Match {
   const want = sizeShape(text);
   if (want.length === null) return { kind: 'none' };
   const sameLength = sizes
@@ -354,24 +392,49 @@ export function matchContainerSize(text: string, sizes: readonly ContainerSizeRo
     const exact = sameLength.filter((s) => s.shape.height === want.height);
     if (exact.length === 1) return { kind: 'match', id: exact[0]!.row.id };
     if (exact.length > 1) return { kind: 'ambiguous', names: codes(exact) };
-    if (sameLength.length === 1 && sameLength[0]!.shape.height === null) {
-      return { kind: 'match', id: sameLength[0]!.row.id };
-    }
+    const unsaid = sameLength.filter((s) => s.shape.height === null);
+    if (unsaid.length === 1) return { kind: 'match', id: unsaid[0]!.row.id };
     return { kind: 'none' };
   }
   if (sameLength.length === 1) return { kind: 'match', id: sameLength[0]!.row.id };
   return { kind: 'ambiguous', names: codes(sameLength) };
 }
 
-/** A size that is not a dry box: "40RF", "20 OT", "40' reefer HC", and the lines' R2, R5. */
-export function isSpecialSize(text: string): boolean {
-  const words = normalizeName(text).split(' ');
-  const rest = /^(?:\d+)([a-z]+)$/.exec(words.join(''))?.[1] ?? '';
-  const special = new Set([
-    'rf', 'rh', 're', 'rq', 'hr', 'reefer', 'ot', 'fr', 'tk', 'tank', 'nor', 'refrigerated',
-    'opentop', 'flatrack', 'open', 'flat', 'r2', 'r4', 'r5',
-  ]);
-  return special.has(rest) || words.some((word) => special.has(word));
+/** Among `sizes`: the one written exactly as its code or name ("20ft" for 20FT), else by shape. */
+function matchAmong(text: string, sizes: readonly ContainerSizeRow[]): Match {
+  const exact = sizes.filter((s) => sameWords(s.code, text) || sameWords(s.name, text));
+  if (exact.length === 1) return { kind: 'match', id: exact[0]!.id };
+  return matchByShape(text, sizes);
+}
+
+/**
+ * One of the workspace's container sizes, from how a message writes one.
+ *
+ * Only among the sizes of its own kind: a flat rack or a reefer is not a dry
+ * 20-footer because it too is twenty feet long, so a plain "20ft" never lands
+ * on 20FR and a "20 reefer" never on 20FT. Written exactly as one of those
+ * sizes' codes or names ("20ft" for 20FT), it is that one.
+ */
+export function matchContainerSize(text: string, sizes: readonly ContainerSizeRow[]): Match {
+  const kind = specialKind(text);
+  return matchAmong(text, sizes.filter((s) => kindOfSize(s) === kind));
+}
+
+/**
+ * The Required container grid's column for one box of an inquiry: its size,
+ * and the container type the message gives beside it.
+ *
+ * A flat rack, reefer or open top goes to a size of its own kind when the
+ * workspace has one (20FR), and otherwise to the dry size of its length, where
+ * its type is set in the column's Container type.
+ */
+export function matchBoxSize(size: string, type: string | null, sizes: readonly ContainerSizeRow[]): Match {
+  const kind = specialKind(size) ?? (type === null ? null : specialKind(type));
+  if (kind !== null) {
+    const own = matchAmong(size, sizes.filter((s) => kindOfSize(s) === kind));
+    if (own.kind !== 'none') return own;
+  }
+  return matchAmong(size, sizes.filter((s) => kindOfSize(s) === null));
 }
 
 /**
@@ -383,11 +446,10 @@ export function isSpecialSize(text: string): boolean {
  * exactly that code or name, or nothing: its price must not land on a dry box.
  */
 export function matchSizeList(texts: readonly string[], sizes: readonly ContainerSizeRow[]): Match[] {
-  const dry = sizes.filter((size) => !isSpecialSize(size.code) && !isSpecialSize(size.name));
-  const flat = (text: string) => normalizeName(text).replace(/ /g, '');
+  const dry = sizes.filter((size) => kindOfSize(size) === null);
 
   const alone = texts.map((text): Match => {
-    const exact = sizes.filter((s) => flat(s.code) === flat(text) || flat(s.name) === flat(text));
+    const exact = sizes.filter((s) => sameWords(s.code, text) || sameWords(s.name, text));
     if (exact.length === 1) return { kind: 'match', id: exact[0]!.id };
     return isSpecialSize(text) ? { kind: 'none' } : matchContainerSize(text, dry);
   });

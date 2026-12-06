@@ -4,6 +4,7 @@ import {
   checkShipmentDate,
   type ContainerSizeRow,
   countryNameOf,
+  matchBoxSize,
   matchCommodity,
   matchContainerSize,
   matchContainerType,
@@ -223,6 +224,63 @@ describe('matchContainerSize', () => {
   it('matches nothing it does not have', () => {
     expect(matchContainerSize('53HC', sizes)).toEqual({ kind: 'none' });
     expect(matchContainerSize('container', sizes)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('matchContainerSize — a workspace whose codes say FT, with a flat rack', () => {
+  // The owner's own columns (2026-12-06), units the grid also lists included.
+  const sizes: ContainerSizeRow[] = [
+    { id: '1', code: 'DAY', name: 'Day' },
+    { id: '2', code: 'KG', name: 'Kg' },
+    { id: '3', code: '20FR', name: "20' Flat Rack" },
+    { id: '4', code: 'CBM', name: 'CBM' },
+    { id: '5', code: '20FT', name: '20 Feet' },
+    { id: '6', code: '40FT', name: '40 Feet' },
+    { id: '7', code: '40HC', name: "40' High Cube" },
+    { id: '8', code: '45FT', name: '45 Feet' },
+    { id: '9', code: 'BL', name: 'BL' },
+  ];
+
+  it('takes a plain 20-footer as the dry 20FT, never the flat rack', () => {
+    for (const text of ['20ft', '20', "20'", '20GP', '20 STD', '20DC']) {
+      expect(matchContainerSize(text, sizes), text).toEqual({ kind: 'match', id: '5' });
+    }
+  });
+
+  it('takes a size written as one of the codes as that one', () => {
+    expect(matchContainerSize('40ft', sizes)).toEqual({ kind: 'match', id: '6' });
+    expect(matchContainerSize("40 ft", sizes)).toEqual({ kind: 'match', id: '6' });
+    expect(matchContainerSize('45FT', sizes)).toEqual({ kind: 'match', id: '8' });
+  });
+
+  it('reads the height against the one code that says none', () => {
+    for (const text of ['40GP', '40DC', 'D4', "40' standard"]) {
+      expect(matchContainerSize(text, sizes), text).toEqual({ kind: 'match', id: '6' });
+    }
+    for (const text of ['40ft HC', '40HQ', "40' high cube"]) {
+      expect(matchContainerSize(text, sizes), text).toEqual({ kind: 'match', id: '7' });
+    }
+  });
+
+  it('still leaves a bare 40 to the person', () => {
+    expect(matchContainerSize('40', sizes)).toEqual({ kind: 'ambiguous', names: ['40FT', '40HC'] });
+  });
+
+  it('puts a flat rack on the flat rack, and a reefer on no dry size', () => {
+    for (const text of ['20FR', '20 flat rack', "20' FR"]) {
+      expect(matchContainerSize(text, sizes), text).toEqual({ kind: 'match', id: '3' });
+    }
+    expect(matchContainerSize('20 reefer', sizes)).toEqual({ kind: 'none' });
+  });
+
+  it('places an inquiry box by its size and the type beside it', () => {
+    expect(matchBoxSize('20ft', null, sizes)).toEqual({ kind: 'match', id: '5' });
+    expect(matchBoxSize('20ft', 'dry', sizes)).toEqual({ kind: 'match', id: '5' });
+    expect(matchBoxSize('20ft', 'flat rack', sizes)).toEqual({ kind: 'match', id: '3' });
+    // No reefer column: the dry one of its length, where the type says Reefer.
+    expect(matchBoxSize('20ft', 'reefer', sizes)).toEqual({ kind: 'match', id: '5' });
+    expect(matchBoxSize('20RF', null, sizes)).toEqual({ kind: 'match', id: '5' });
+    expect(matchBoxSize('20FR', null, sizes)).toEqual({ kind: 'match', id: '3' });
   });
 });
 

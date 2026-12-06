@@ -24,14 +24,16 @@ import {
   type ContainerSizeRow,
   countryNameOf,
   type Match,
+  matchBoxSize,
   matchCommodity,
-  matchContainerSize,
   matchContainerType,
   matchCustomer,
   matchPort,
   movementFromPorts,
   type NamedRow,
+  normalizeName,
   type PortRow,
+  specialKind,
 } from './inquiry-match';
 import { chatJson, type ChatJsonRequest } from './openrouter';
 import {
@@ -145,7 +147,7 @@ export function buildSystemPrompt(today: string): string {
     '  - origin and destination: the city, port or airport exactly as written (for example "Chittagong", "Santos", "DAC"), without the country unless it is part of the name. null if absent.',
     '  - originCountry and destinationCountry: the country the message names with that place, as an English country name (for example "Costa Rica"). null if the message names none; never work it out yourself.',
     '  - loadingType: FCL for whole containers (20GP, 40HC and so on), LCL for part loads (CBM, cartons, no container). null for air or when unclear.',
-    '  - containers: for FCL, one entry per container size asked for, otherwise an empty list. size: its length and kind in short form ("20GP", "40HC", "45HC"), or just the length ("40") when the message does not give the kind. quantity: how many of that size, or null. containerType: only if the message names it ("reefer", "open top", "flat rack", "dry"), otherwise null. weightKg: the gross weight in kg exactly as stated for that size; never divide or multiply it. weightIsFor: ONE_CONTAINER when the message says it is for one ("each", "per container", "/40HC"), ALL_CONTAINERS when it says it is the total ("total", "in all", "for both"), null when it does not say. targetPriceUsd and targetPriceIsFor: the same for a target price in US dollars; null for any other currency. A weight or price given once for several different sizes together is null here and belongs in remarks.',
+    '  - containers: for FCL, one entry per container size asked for, otherwise an empty list; a size named again for its weight or price ("12,500 kg per 20ft") is that same entry, not another. size: as the message writes it, with its unit and kind but without the count or the word container ("20ft", "40HC", "40ft HC", "20GP", "45 high cube"). quantity: how many of that size, or null. containerType: only if the message names it ("reefer", "open top", "flat rack", "dry"), otherwise null. weightKg: the gross weight in kg exactly as stated for that size; never divide or multiply it. weightIsFor: ONE_CONTAINER when the message says it is for one ("each", "per container", "/40HC"), ALL_CONTAINERS when it says it is the total ("total", "in all", "for both"), null when it does not say. targetPriceUsd and targetPriceIsFor: the same for a target price in US dollars; null for any other currency. A weight or price given once for several different sizes together is null here and belongs in remarks.',
     '  - cbm and weightKg: for LCL, the total volume in CBM and total gross weight in kg; for air, cbm null and weightKg the chargeable weight if stated, otherwise the gross weight. null when not stated, and null for FCL.',
     `  - expectedShipmentDate: YYYY-MM-DD, for when the goods are ready, handed over or should ship. Today is ${today}. Dates written in numbers are usually day first (04-12-2026 is 4 December 2026). A date with no year means its next occurrence. A vague time such as "next month" or "ASAP" is null, and belongs in remarks.`,
     '  - remarks: only what belongs to this route, as short plain sentences: container sizes and counts, CBM, gross weight, number of cartons, free time, depot, carrier wishes, special handling (dangerous goods, reefer, fumigation), target price and currency. null if there is nothing.',
@@ -277,6 +279,15 @@ function countText(value: number | null): string | null {
 
 type ExtractedBox = ExtractedRoute['containers'][number];
 type IsFor = ExtractedBox['weightIsFor'];
+
+/**
+ * The container type a box is asked in: as the message names it, or as its
+ * size does ("20RF" is a reefer, "40' open top" an open top) — so a reefer
+ * written only into the size is not set to Dry in the grid.
+ */
+function typeSaid(box: ExtractedBox): string | null {
+  return said(box.containerType) ?? specialKind(box.size);
+}
 
 /** "2 x 20STD, reefer, 18,000 kg each, target USD 2,400 each" — what was asked for, in words. */
 function boxInWords(box: ExtractedBox, size: string): string {
@@ -417,6 +428,38 @@ function noteFor(
 }
 
 /**
+ * "01x20ft Container … 12,500 KGS per 20ft Cont." can come back as two entries
+ * of one size: one with the count, one with only the weight. An entry with no
+ * count beside exactly one that has a count is that box said again, so its
+ * figures go onto it — unless the two disagree, which is two boxes after all.
+ */
+function sameBoxSaidTwice(boxes: ExtractedBox[]): ExtractedBox[] {
+  const counted = boxes.filter((box) => box.quantity !== null);
+  if (counted.length !== 1 || boxes.length === 1) return boxes;
+  const one = { ...counted[0]! };
+  for (const again of boxes.filter((box) => box.quantity === null)) {
+    const type = said(again.containerType);
+    if (type !== null) {
+      const mine = said(one.containerType);
+      if (mine !== null && normalizeName(mine) !== normalizeName(type)) return boxes;
+      one.containerType = type;
+    }
+    if (again.weightKg !== null) {
+      if (one.weightKg !== null && one.weightKg !== again.weightKg) return boxes;
+      one.weightIsFor = one.weightKg === null ? again.weightIsFor : (one.weightIsFor ?? again.weightIsFor);
+      one.weightKg = again.weightKg;
+    }
+    if (again.targetPriceUsd !== null) {
+      if (one.targetPriceUsd !== null && one.targetPriceUsd !== again.targetPriceUsd) return boxes;
+      one.targetPriceIsFor =
+        one.targetPriceUsd === null ? again.targetPriceIsFor : (one.targetPriceIsFor ?? again.targetPriceIsFor);
+      one.targetPriceUsd = again.targetPriceUsd;
+    }
+  }
+  return [one];
+}
+
+/**
  * The Required container grid for one route: FCL sizes with their counts, or
  * the LCL CBM and weight, or the air weight — as the form's grid takes them.
  * An FCL column's weight and target price are for one container (§14).
@@ -452,14 +495,17 @@ function volumesFor(
   }
   if (loadingType !== 'FCL') return [];
 
-  const note = (text: string) => notes.push({ field: 'volumes', text });
+  // One note for one thing: a size the model lists twice is not two problems.
+  const note = (text: string) => {
+    if (!notes.some((n) => n.field === 'volumes' && n.text === text)) notes.push({ field: 'volumes', text });
+  };
 
   // The same size listed twice is one column of the grid.
   const columns = new Map<string, ExtractedBox[]>();
   for (const box of route.containers.slice(0, MAX_CONTAINER_ROWS)) {
     const sizeText = said(box.size);
     if (sizeText === null) continue;
-    const size = matchContainerSize(sizeText, candidates.containerSizes);
+    const size = matchBoxSize(sizeText, typeSaid(box), candidates.containerSizes);
     if (size.kind !== 'match') {
       leftOver.add(box);
       note(
@@ -484,7 +530,8 @@ function volumesFor(
   const codeOf = new Map(candidates.containerSizes.map((s) => [s.id, s.code]));
   let typeUnsaid = false;
 
-  const rows = [...columns].map(([sizeId, boxes]): InquiryReadVolumeDto => {
+  const rows = [...columns].map(([sizeId, listed]): InquiryReadVolumeDto => {
+    const boxes = sameBoxSaidTwice(listed);
     const size = codeOf.get(sizeId) ?? 'container';
     const row: InquiryReadVolumeDto = { volumeKind: 'FCL', containerSizeId: sizeId };
 
@@ -492,7 +539,7 @@ function volumesFor(
     if (quantity > 0) row.quantity = String(quantity);
 
     const types = boxes.map((box) => {
-      const text = said(box.containerType);
+      const text = typeSaid(box);
       if (text === null) return { id: dryId, unknown: null, unsaid: true };
       const type = matchContainerType(text, candidates.containerTypes);
       return type.kind === 'match'
