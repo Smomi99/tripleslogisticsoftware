@@ -96,6 +96,13 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       MAIL_FROM: ${MAIL_FROM:-}
       APP_URL: ${APP_URL:-https://${APP_DOMAIN}}
+      # AI (CLAUDE.md §14): Fill from message, Fill from shipping instruction
+      # and the Assistant's question box. Blank key = all of them off and their
+      # buttons hidden. Only this container gets the key, never the web's.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_FALLBACK_MODEL: ${AI_FALLBACK_MODEL:-}
+      AI_DATA_COLLECTION: ${AI_DATA_COLLECTION:-deny}
     volumes:
       - uploads:/app/storage
 

@@ -551,6 +551,12 @@ it, then `$COMPOSE up -d --build` (the web image bakes it in at build time).
 **The build is killed partway through.** Out of memory. Add swap (§3), or build
 the images elsewhere (§12).
 
+**No "Fill from message", and the top bar shows My day instead of Ask.** The
+API has no AI key. Set `OPENROUTER_API_KEY` in `.env.production`, then
+`$COMPOSE up -d api` — the key is read when the API starts, and the web image
+needs no rebuild. `$COMPOSE exec api printenv OPENROUTER_API_KEY | wc -c` shows
+whether the container got it (more than 1) without printing the key.
+
 **`login` works, then everything 401s a few minutes later.** The refresh cookie
 is not coming back. Check that the app and the API are on the *same* hostname —
 that is what §1 is about — and that you reached the site over `https`, since
