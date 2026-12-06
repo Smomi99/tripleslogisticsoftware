@@ -49,6 +49,7 @@ export function MessageReader<Result>({
   label,
   maxCharacters,
   onRead,
+  title = 'Fill from message',
 }: {
   open: boolean;
   onClose: () => void;
@@ -63,6 +64,8 @@ export function MessageReader<Result>({
    * which is shown here with the message still in the box.
    */
   onRead: (result: Result) => string | null;
+  /** The dialog's title, as the button that opened it says. */
+  title?: string;
 }) {
   const fieldId = useId();
   const { authorizedUpload } = useSession();
@@ -134,7 +137,7 @@ export function MessageReader<Result>({
       open={open}
       // Closing mid-read would leave a result with nowhere to go.
       onOpenChange={(next) => !next && !isReading && onClose()}
-      title="Fill from message"
+      title={title}
       description={description}
     >
       <div

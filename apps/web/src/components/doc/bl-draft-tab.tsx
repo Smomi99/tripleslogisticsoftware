@@ -1,10 +1,13 @@
 'use client';
 
 import {
+  applyBlReading,
   BL_DRAFT_STATUS_LABEL,
+  BL_READ_FIELDS,
   billTerms,
   type BlDraftDto,
   type BlDraftPrefillDto,
+  type BlReadResultDto,
   type BlTemplateDto,
   type ShipmentDto,
 } from '@ff/shared';
@@ -12,6 +15,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { BlInstructionReader, type BlReadNoticeState, BlReadNotice } from './bl-draft-ai';
 import { BlDraftForm, type BlDraftFormValues, bodyFrom, valuesFrom } from './bl-draft-form';
 import { BlPrintActions } from './bl-print-actions';
 import { BlSkippedPanel, SkipBlButton } from './bl-skip-panel';
@@ -74,6 +78,12 @@ export function BlDraftTab({
   const [cancelReason, setCancelReason] = useState('');
   const [templateOpen, setTemplateOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
+  // Fill from shipping instruction (CLAUDE.md §14): shown only when the API has an AI key.
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [readNotice, setReadNotice] = useState<BlReadNoticeState | null>(null);
+  /** What the fill changed, as it was before, for Undo. */
+  const [beforeFill, setBeforeFill] = useState<Partial<BlDraftFormValues>>({});
 
   const isAir = booking.shipmentType === 'AIR';
   const terms = billTerms(booking.shipmentType);
@@ -118,6 +128,11 @@ export function BlDraftTab({
     void authorizedList<{ id: string; name: string }[]>('/api/tenant/crm/agents?limit=100')
       .then((r) => setAgents(r.data))
       .catch(() => setAgents([]));
+    if (can('DOCUMENTATION.BL_DRAFT.CREATE') || can('DOCUMENTATION.BL_DRAFT.EDIT')) {
+      void authorizedRequest<{ aiEnabled: boolean }>('/api/tenant/documentation/bl-draft-reader')
+        .then((r) => setAiEnabled(r.aiEnabled))
+        .catch(() => setAiEnabled(false));
+    }
     if (can('DOCUMENTATION.BL_TEMPLATE.VIEW')) {
       void authorizedRequest<BlTemplateDto[]>('/api/tenant/documentation/bl-templates')
         .then(setTemplates)
@@ -134,6 +149,7 @@ export function BlDraftTab({
       setSendOpen(false);
       setCancelOpen(false);
       setTemplateOpen(false);
+      setReadNotice(null);
       await load();
       onChanged();
     } catch (e) {
@@ -182,6 +198,35 @@ export function BlDraftTab({
   const blNo = draft?.blNo ?? prefill?.blNo ?? '';
   // CR-005: one bill for every booking on the advise that numbers it.
   const bookingNos = draft?.bookingNos ?? prefill?.bookingNos ?? [booking.code];
+  const canFill =
+    aiEnabled &&
+    editable &&
+    can(draft === null ? 'DOCUMENTATION.BL_DRAFT.CREATE' : 'DOCUMENTATION.BL_DRAFT.EDIT');
+  const formValues = values;
+
+  /** The instruction into the form: the bill's wording replaced, the booking's figures kept. */
+  function fillFrom(result: BlReadResultDto): string | null {
+    const applied = applyBlReading(formValues, result.values, (field, value) =>
+      field === 'preCarriageByModeId' ? (modes.find((m) => m.id === value)?.name ?? value) : value,
+    );
+    const check = [...applied.kept, ...result.notes];
+    const nothing =
+      Object.keys(result.values).length === 0 &&
+      check.length === 0 &&
+      result.instructions.length === 0;
+    if (nothing) {
+      return 'Nothing in that fitted the bill. Check it is the shipping instruction, or fill the form by hand.';
+    }
+    const before: Partial<BlDraftFormValues> = {};
+    for (const field of BL_READ_FIELDS) {
+      if (applied.values[field] !== formValues[field]) before[field] = formValues[field];
+    }
+    setBeforeFill(before);
+    setValues(applied.values);
+    setReadNotice({ filled: applied.filled, check, instructions: result.instructions });
+    setReaderOpen(false);
+    return null;
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -225,6 +270,36 @@ export function BlDraftTab({
           {error}
         </p>
       )}
+
+      {canFill && (
+        <div>
+          <Button
+            variant="secondary"
+            disabled={isPending}
+            onClick={() => setReaderOpen(true)}
+            className="max-sm:w-full"
+          >
+            Fill from shipping instruction
+          </Button>
+        </div>
+      )}
+
+      {readNotice !== null && (
+        <BlReadNotice
+          notice={readNotice}
+          onUndo={() => {
+            setValues({ ...values, ...beforeFill });
+            setReadNotice(null);
+          }}
+        />
+      )}
+
+      <BlInstructionReader
+        open={readerOpen}
+        onClose={() => setReaderOpen(false)}
+        shipmentId={booking.id}
+        onRead={fillFrom}
+      />
 
       <BlDraftForm
         values={values}

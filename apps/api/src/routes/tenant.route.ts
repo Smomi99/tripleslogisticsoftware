@@ -32,6 +32,7 @@ import { shipmentScheduleRouter } from './shipment-schedule.route';
 import { shippingOrderRouter } from './shipping-order.route';
 import { cargoReceiptRouter } from './cargo-receipt.route';
 import { shipmentAdviseRouter } from './shipment-advise.route';
+import { blDraftAiRouter } from './bl-draft-ai.route';
 import { blDraftRouter } from './bl-draft.route';
 import { blSkipRouter } from './bl-skip.route';
 import { blPrintRouter } from './bl-print.route';
@@ -134,6 +135,8 @@ tenantRouter.use('/ops', vgmEgmRouter);
 // Documentation (docs/MODULE_DOCUMENTATION.md).
 tenantRouter.use('/documentation', shipmentAdviseRouter);
 tenantRouter.use('/documentation', blDraftRouter);
+// Fill from shipping instruction (owner, 2026-12-06): reads, saves nothing.
+tenantRouter.use('/documentation', blDraftAiRouter);
 // An import's Skip BL, the agent's BL uploaded instead (owner, 2026-12-01).
 tenantRouter.use('/documentation', blSkipRouter);
 // BL Print (Menu K7) — MODULE_DOCUMENTATION §13.

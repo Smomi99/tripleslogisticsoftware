@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * "Fill from message" (CLAUDE.md §14): what every screen that reads a pasted
  * message or the files it came in shares — the limits, and the request itself.
- * What each one reads is its own: inquiry-ai.ts, rate-ai.ts.
+ * What each one reads is its own: inquiry-ai.ts, rate-ai.ts, bl-ai.ts.
  */
 
 /**

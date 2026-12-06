@@ -704,6 +704,7 @@ Built so far:
 | Sales → Live Inquiry → **Fill from message** | `POST /sales/inquiries/read-message` | `SALES.INQUIRY.CREATE` | Per route: shipment type, customer, type of movement, POL, POD, commodity, loading type, expected shipment date, remarks |
 | Purchase → Sea Freight (FCL), Sea Freight (LCL), Air Freight Purchase → **Fill from message** | `POST /purchase/rates/read-message?mode=` | That screen's `.CREATE` | Per lane: POL, POD, carrier, goods type, a price per tier, currency, validity, route, transit, free days, seller, local charges, remarks |
 | Top bar → **Ask** (the Assistant) | `POST /assistant/ask` | Any one list's `.VIEW` | Nothing: a search on one list (below) |
+| Documentation → BL Draft → **Fill from shipping instruction** | `POST /documentation/bookings/:id/bl-draft/read-message` | `DOCUMENTATION.BL_DRAFT.CREATE` before a draft exists, `.EDIT` after | The bill's wording (parties, references, origin, place of delivery, marks, goods, originals); the booking's figures only where blank |
 
 Movement (inbound/outbound) is decided by where the matched ports are against the workspace's
 country; the model's reading only breaks a tie. Goods that match no commodity are kept in Remarks.
@@ -787,6 +788,31 @@ rate in the add row for the fields the form leaves out, and **Done** brings it b
 - **Remarks go with the buy price.** They now hold what the carrier charged in words, so the API
   returns them only to holders of `PURCHASE.RATE.VIEW_BUY_PRICE` (`lib/rate-visibility.ts`).
 - An offer whose Valid to has passed is said so: its rates would be saved as expired.
+
+**BL Draft from the shipping instruction** (owner, 2026-12-06). The shipper's instruction (an
+email, a PDF or Word form, a photo) is read into the BL draft form that is open, on a sea bill or
+an air waybill (only the waybill's boxes). Nothing is saved or sent; the person checks the form and
+presses Draft or Save changes. Not on the customer portal.
+
+- **Two sources of truth** (`applyBlReading` in `@ff/shared`). The bill's own wording — shipper,
+  consignee, notify and also-notify, export references, point of origin, place of delivery, marks,
+  goods, number of originals — comes from the instruction, so it replaces what the form had and the
+  notice names each one, with **Undo the fill**. What the booking already knows — vessel and voyage,
+  gross weight, measurement, pieces, chargeable weight, place of receipt, the service mode (CY/CY…),
+  freight payable at — is filled only where blank; where it differs, the form keeps its figure and
+  the notice says what the instruction said.
+- **Compared, never filled** (code, not the model): the ports against the bill's (a spelling such
+  as Chittagong for Chattogram is the same port); the containers and seals against the load plans'
+  snapshot on the draft, and the package total against their cartons; prepaid or collect against
+  what the booking's terms of shipment print. A booking with no final load plan says so. Every
+  difference is a line in the notice. The model never sees the booking, the load plans or a list.
+- The service term is matched to the workspace's modes in code; one not on the list is named. Text
+  longer than its box is cut and named. Invoice, EXP and LC lines the description already holds are
+  not repeated in Export references. A request with no box ("telex release") is listed under
+  **The instruction also asks**, shown and never acted on. The delivery agent is never filled.
+- Refused before any AI call: a draft that is approved, sent or cancelled, and a booking with
+  nothing to draft yet (no sent advise). `GET /documentation/bl-draft-reader` tells the tab whether
+  to show the button.
 
 **The Assistant** (owner, 2026-12-05) answers "Which quotations are waiting?" without the rows
 ever reaching the AI. The model reads the question only, and picks one list and that list's own
