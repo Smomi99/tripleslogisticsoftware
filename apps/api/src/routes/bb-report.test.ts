@@ -17,9 +17,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  *   98  an inbound FOB booking arrived 18 Oct: invoiced USD 1,000 (Tk
  *       120,000), agent USD 700, USD 300 paid 20 Oct; an earlier FOB booking
  *       arrived 2 Aug: agent USD 3,600, USD 1,000 paid 9 Sep, so USD 2,600
- *       still owed
+ *       still owed; an inbound FOB booking advised with ETD 20 Oct, not
+ *       arrived yet
  *   —   an outbound bill on 23 Oct whose booking has no TOS: on no form
  *       an unissued bill, and a November one: nowhere
+ *       an inbound booking neither advised nor arrived, and one advised only
+ *       in draft: nowhere
  *
  * Two workspaces: B has an October FOB bill of its own, which A must never
  * see (CLAUDE.md §7A rule 4).
@@ -364,6 +367,13 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     // No advise: the booking's own ETD.
     await arrived(await booking('INBOUND', fob, '2026-09-27'), '2026-10-09', `DKS${tag}2709`);
     await invoice(prepaidIn.id, BDT('15000'), { carrierUsd: '50' });
+
+    // Advised, not arrived: on the month of its ETD all the same (owner, 2026-12-07).
+    await importAdvise(await booking('INBOUND', fob), `AGT${tag}SAILED`, '2026-10-20T04:00:00.000Z');
+    // Not advised: nowhere, whatever ETD the booking was given.
+    await booking('INBOUND', fob, '2026-10-21');
+    // An advise still in draft has not gone out: nowhere either.
+    await importAdvise(await booking('INBOUND', fob), `AGT${tag}UNSENT`, '2026-10-22T04:00:00.000Z', false);
   }
 
   return {
@@ -441,7 +451,8 @@ describe('BB Report', () => {
   it('puts collect arrivals on 98: this month, earlier ones still owed, and what was paid', async () => {
     const res = await api(A.viewToken, A.slug)(OCTOBER);
     const data = res.body.data.appex98;
-    expect(data.shipments).toHaveLength(1);
+    // In ETD order: the first goes by its 18 Oct arrival, the second has not arrived.
+    expect(data.shipments.map((r: { hblNo: string }) => r.hblNo)).toEqual(['DKSBA2610', 'AGTBASAILED']);
     expect(data.shipments[0]).toMatchObject({
       counterpart: 'DK International BA',
       // No advise: the IGM Update HBL, and nothing to date it with.

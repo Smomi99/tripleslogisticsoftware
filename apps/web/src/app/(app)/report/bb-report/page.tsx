@@ -259,7 +259,7 @@ function Appex98({ report }: { report: BbReportDto }) {
         <StatementTable
           columns={line((r) => r.agentFc)}
           rows={report.appex98.shipments}
-          empty="No arrived inbound collect booking has its ETD in this period."
+          empty="No advised inbound collect booking has its ETD in this period."
         />
       </Section>
       <Section title="2. Payments made during the period">
@@ -299,7 +299,7 @@ function Appex99({ report }: { report: BbReportDto }) {
         />
       </Section>
       <Section title="2. Inbound shipments, prepaid">
-        <StatementTable columns={inbound} rows={data.inbound} empty="No arrived inbound prepaid booking has its ETD in this period." />
+        <StatementTable columns={inbound} rows={data.inbound} empty="No advised inbound prepaid booking has its ETD in this period." />
       </Section>
       <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-card border border-line bg-surface px-4 py-3 text-body shadow-manifest">
         <span>
@@ -569,9 +569,9 @@ export default function BbReportPage() {
               </li>
               <li>
                 Outbound: one line per house bill issued on BL Print and not cancelled, its HBL dated by its Laden on Board
-                date. Inbound: one line per booking whose arrival was confirmed. Its HBL No is the Agent HBL no on the
-                booking&apos;s sent Shipment Advise (the IGM Update HBL when that is blank), its MBL No is the
-                advise&apos;s, and both are dated with the advise&apos;s ETD.
+                date. Inbound: one line per booking once its Shipment Advise is sent, without waiting for the arrival.
+                Its HBL No is the Agent HBL no on the sent advise (the IGM Update HBL when that is blank), its MBL No is
+                the advise&apos;s, and both are dated with the advise&apos;s ETD.
               </li>
               <li>
                 A line is in the period when its ETD is: the Shipment Advise&apos;s ETD, or the booking&apos;s ETD when the
