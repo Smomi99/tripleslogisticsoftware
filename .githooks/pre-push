@@ -1,0 +1,33 @@
+#!/bin/sh
+# demo-data guard (DEMO_BRANCH.md) — installed by `pnpm demo:guard`.
+#
+# The last line of defence: whatever happened locally, commits that carry the
+# demo branch are only ever pushed to demo-data (or a branch named demo…).
+# Pushing them to main, or to any other branch, is refused.
+
+MARKER=DEMO_BRANCH.md
+
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Deleting a remote branch sends an all-zero sha.
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  case "$remote_ref" in
+    refs/heads/demo*) continue ;;
+    refs/heads/*) ;;
+    *) continue ;;
+  esac
+  if git cat-file -e "$local_sha:$MARKER" 2>/dev/null; then
+    cat >&2 <<EOF
+
+  Refused: ${remote_ref#refs/heads/} would receive the demo-data branch's dummy
+  data ($local_ref carries $MARKER). It is pushed to demo-data only.
+
+  If main took a merge of demo-data by mistake, put it back with:
+
+      git checkout main && git reset --keep origin/main
+
+EOF
+    status=1
+  fi
+done
+exit $status

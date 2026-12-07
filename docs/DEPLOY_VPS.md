@@ -10,6 +10,9 @@ This one supersedes it once you have a server.
 CLAUDE.md still governs everything. Nothing here changes the schema, the RBAC
 model or the tenant boundary.
 
+**A demo server with dummy data on every screen** is the same build from the
+`demo-data` branch plus one script — §16. Never on the production server.
+
 ---
 
 ## 1. What you are building
@@ -595,6 +598,178 @@ Not hosting problems — gaps in the product that hosting makes visible:
 
 None of these block a first client. All of them get harder to add the more data
 accumulates.
+
+---
+
+## 16. A demo server, from the `demo-data` branch
+
+A server to show the product on: one workspace, `demo`, with dummy data on every
+screen — inquiries and quotations, sea and air bookings in every state, load
+plans, advises, bills of lading, IGM and DO, seven months of accounts, TA/DA —
+and a login for each role. It is built exactly like the production server; only
+the branch and the last step differ.
+
+The `demo-data` branch is `main` plus the dummy data and this section. **It is
+never merged into `main`** (§16.6); it takes `main`'s changes the other way.
+
+### 16.1 Use a separate server
+
+Not the production VPS, and not its database:
+
+- the demo logins share a published password (`ChangeMe!2026`), so anyone who
+  knows the address can sign in as them;
+- dummy customers and invoices must never sit beside a real forwarder's records.
+
+`deploy/demo-setup.sh` enforces the second: it refuses to run against a database
+that holds any workspace other than the demo one. A 2 GB VPS with swap is
+enough (§1); give it its own domain or a subdomain of yours (§5).
+
+### 16.2 Prepare the server
+
+Do §2 to §5 as written: harden it, install Docker, set up DNS and the Cloudflare
+token. Then §6, with two differences — clone the demo branch:
+
+```bash
+sudo mkdir -p /srv && sudo chown deploy:deploy /srv
+cd /srv
+git clone --branch demo-data https://github.com/Smomi99/tripleslogisticsoftware.git ff-erp
+cd ff-erp
+cp .env.production.example .env.production
+chmod 600 .env.production
+```
+
+and, in `.env.production`, beside the four generated secrets and the domain:
+
+```
+SEED_SUPERADMIN_PASSWORD="a-real-password"   # the demo superadmin; not ChangeMe!2026
+DEFAULT_TENANT_SLUG="demo"                   # optional: the bare domain opens the demo
+STORAGE_DRIVER="local"                       # optional: demo uploads can stay on the server
+SMTP_HOST=""                                 # leave mail off — see below
+OPENROUTER_API_KEY=""                        # optional: set it to show Fill from message
+```
+
+- **`DEFAULT_TENANT_SLUG`.** Left empty, the demo is at
+  `https://demo.yourdomain.com`. Set to `demo`, it is also at the bare domain.
+- **Storage.** R2 (§6b) works too; a demo's uploads are dummy PDFs, so the
+  server's own volume is fine.
+- **Mail stays off.** The demo sends invoices, advises, pre-alerts and quotations
+  through the real routes. Every address it uses ends in `.test`, which cannot be
+  delivered, but with `SMTP_HOST` empty nothing is even attempted — and nothing a
+  visitor types later is emailed either.
+
+### 16.3 Build and load, in one command
+
+Instead of §7:
+
+```bash
+cd /srv/ff-erp
+deploy/demo-setup.sh
+```
+
+It builds the images, starts Postgres, runs the migrations, gives `ff_app` its
+password, seeds the `demo` workspace, starts the app, waits for
+`https://<demo address>/api/health`, then loads the four parts of the demo:
+
+| Part | What it adds | How |
+|---|---|---|
+| `pnpm db:demo` | Masters, staff, customers, leads, rates, inquiries, quotations, outbound sea bookings, the load-plan sheet | straight to the database |
+| `pnpm db:demo:more` | Inbound sea and air bookings, outbound air bookings, inquiries shared with the demo agent | straight to the database |
+| `demo-documentation.mjs` | Finalised load plans, shipment advises, BL drafts, BL templates, a portal customer | through the API |
+| `demo-full.mjs` | Everything else — settings, CRM, roles and logins, purchase, follow-ups, departures and arrivals, pre-alert, VGM/EGM/IGM/DO, issued BL, copy documents, banks, vouchers, invoices, receipts, supplier payments, TA/DA, freight certificates | through the API |
+
+The last two go through the same endpoints the screens use, signed in as the
+demo superadmin, so every number, code and journal posting is the product's
+own. They reach the API at the demo's public address — from inside the `tools`
+container, through Caddy — because production reads the workspace from the host
+name. First run: 10–30 minutes of building, then two or three minutes of loading.
+
+When it finishes, open the address it prints and sign in:
+
+| Username | Password | Sees |
+|---|---|---|
+| `superadmin` | your `SEED_SUPERADMIN_PASSWORD` | everything |
+| `demo-nasir`, `demo-tanvir` | `ChangeMe!2026` | Sales Executive |
+| `demo-farhana` | `ChangeMe!2026` | Sales Executive, plus one ALLOW and one DENY override |
+| `demo-rakib`, `demo-kamrul` | `ChangeMe!2026` | Customer Service |
+| `demo-mahbub` | `ChangeMe!2026` | Operations |
+| `demo-sharmin` | `ChangeMe!2026` | Accounts |
+| `demo-ayesha` | `ChangeMe!2026` | Management — every screen, read only |
+| `demo-agent` | `ChangeMe!2026` | the agent portal (Gulf Freight Partners) |
+| `demo-portal-customer` | `PortalTest!2026` | the customer portal (Chittagong Knitwear) |
+
+Then do §9 (backups are optional on a demo) and §10, and run the doctor:
+
+```bash
+export COMPOSE="docker compose -f docker-compose.prod.yml --env-file .env.production"
+$COMPOSE run --rm tools pnpm exec tsx apps/api/src/scripts/doctor.mts
+```
+
+### 16.4 Updating the demo server
+
+When `main` has moved on, bring the branch up to date on your own machine first
+(§16.6), then on the server:
+
+```bash
+cd /srv/ff-erp
+git pull
+deploy/demo-setup.sh            # keeps the data: migrations, seed, then fills in anything new
+deploy/demo-setup.sh --reset    # or start again from an empty database
+```
+
+Without `--reset` every part checks for what it makes and skips it, so a rerun
+only adds what a new release brought. `--reset` asks you to type the workspace
+slug before it deletes anything.
+
+### 16.5 Resetting every night (optional)
+
+A demo that visitors click through collects their test records. To put it back
+every night at 03:00 server time:
+
+```cron
+0 3 * * * cd /srv/ff-erp && deploy/demo-setup.sh --reset --yes >> /var/log/ff-erp-demo-reset.log 2>&1
+```
+
+The app is down for the two or three minutes the reload takes. Dates in the
+dummy data are relative to the day it is loaded, so a nightly reset also keeps
+"this month", "overdue" and "arriving this week" true.
+
+### 16.6 Keeping `demo-data` out of `main`
+
+Changes go one way:
+
+```bash
+git checkout demo-data
+git merge main                 # main → demo-data, never the reverse
+git push origin demo-data
+```
+
+What stops the reverse:
+
+1. **`DEMO_BRANCH.md`** exists only on this branch. Everything below looks for it.
+2. **Local hooks.** Run `pnpm demo:guard` once in every clone. On any branch other
+   than `demo-data` it stops a merge commit of `demo-data`, undoes a fast-forward
+   one, refuses a commit of `git merge --squash demo-data`, and refuses to push
+   anything carrying the marker to `main`.
+3. **GitHub.** `.github/workflows/demo-branch-guard.yml` fails every pull request
+   into `main` that carries the marker. To grey out the merge button as well:
+   repository **Settings → Branches → main → Require status checks to pass** →
+   add *Never merge demo-data into main*. Only add it if every change reaches
+   `main` through a pull request — the check does not run on direct pushes
+   until a push already carries the demo data.
+
+### 16.7 When the load does not finish
+
+`demo-full.mjs` prints one line per step and, at the end, the steps that did
+not complete with the API's own message. Fix the cause and run
+`deploy/demo-setup.sh` again: what is in is kept, the rest is filled in.
+
+- **`Could not sign in as superadmin`.** `SEED_SUPERADMIN_PASSWORD` changed after
+  the first load — the seed re-asserts it, so run the script again.
+- **`…/api/health does not answer`.** DNS or the certificate (§13). If the site
+  works in a browser but not from the server itself, the server cannot reach its
+  own public address; set `DEMO_URL` to an address that resolves to it and rerun.
+- **`This database holds N workspace(s) other than "demo"`.** You are on the
+  wrong server. Nothing was changed.
 
 ---
 

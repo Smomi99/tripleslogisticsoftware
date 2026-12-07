@@ -1,0 +1,32 @@
+# demo-data guard (DEMO_BRANCH.md).
+#
+# This file exists only on the demo-data branch. GitHub runs a pull request's
+# workflows from the pull request's own merge result, so opening "demo-data →
+# main" brings this check along with it, and it fails. A push that lands the
+# demo branch on main fails it too, loudly, on the commit.
+#
+# To make GitHub refuse the merge button outright rather than only show a red
+# check, add "Never merge demo-data into main" as a required status check in
+# the main branch's protection rule (docs/DEPLOY_VPS.md §16.6).
+
+name: Demo branch guard
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  never-merge-demo-data:
+    name: Never merge demo-data into main
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse the demo branch's dummy data on main
+        run: |
+          if [ -f DEMO_BRANCH.md ]; then
+            echo "::error file=DEMO_BRANCH.md::This change brings the demo-data branch (dummy data) into main. That branch is never merged — close this pull request. To update demo-data, merge main into it instead."
+            exit 1
+          fi
+          echo "No demo data here."

@@ -26,7 +26,11 @@
     "db:demo:sheet:clear": "tsx prisma/demo-data.ts --sheet --clear",
     "db:demo:efr": "tsx prisma/demo-data.ts --efr",
     "db:demo:efr:clear": "tsx prisma/demo-data.ts --efr --clear",
-    "demo:docs": "node scripts/demo-documentation.mjs"
+    "demo:docs": "node scripts/demo-documentation.mjs",
+    "db:demo:more": "tsx prisma/demo-more.ts",
+    "demo:full": "node scripts/demo-full.mjs",
+    "demo:all": "pnpm db:demo && pnpm db:demo:more && pnpm demo:docs && pnpm demo:full",
+    "demo:guard": "sh scripts/install-demo-guard.sh"
   },
   "devDependencies": {
     "concurrently": "10.0.5",

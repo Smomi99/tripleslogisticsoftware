@@ -1,0 +1,26 @@
+#!/bin/sh
+# demo-data guard (DEMO_BRANCH.md) — installed by `pnpm demo:guard`.
+#
+# Catches what the merge hooks cannot: `git merge --squash demo-data` followed
+# by a commit, or the marker copied in by hand. A commit on a branch that does
+# not carry the demo branch may not start carrying it.
+
+MARKER=DEMO_BRANCH.md
+DEMO_BRANCH=demo-data
+
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+[ "$branch" = "$DEMO_BRANCH" ] && exit 0
+git cat-file -e "HEAD:$MARKER" 2>/dev/null && exit 0
+git cat-file -e ":$MARKER" 2>/dev/null || exit 0
+
+cat >&2 <<EOF
+
+  Stopped: this commit would add the $DEMO_BRANCH branch's dummy data to
+  "${branch:-this branch}" — see $MARKER. Nothing has been committed.
+
+  If this came from \`git merge --squash $DEMO_BRANCH\`, throw it away with:
+
+      git reset --merge
+
+EOF
+exit 1

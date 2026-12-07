@@ -1,0 +1,33 @@
+#!/bin/sh
+# demo-data guard (DEMO_BRANCH.md) — installed by `pnpm demo:guard`.
+#
+# Stops a merge commit that would bring the demo-data branch into a branch that
+# does not already carry it (main above all). Merging main INTO demo-data, and
+# anything done on demo-data itself, passes untouched.
+
+MARKER=DEMO_BRANCH.md
+DEMO_BRANCH=demo-data
+
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+[ "$branch" = "$DEMO_BRANCH" ] && exit 0
+# A branch cut from demo-data already carries the marker; it may take more of it.
+git cat-file -e "HEAD:$MARKER" 2>/dev/null && exit 0
+
+if git cat-file -e "MERGE_HEAD:$MARKER" 2>/dev/null; then
+  cat >&2 <<EOF
+
+  Stopped: this merge would bring the $DEMO_BRANCH branch (dummy data) into
+  "${branch:-this branch}". That branch is never merged anywhere — see $MARKER.
+
+  Undo the merge with:
+
+      git merge --abort
+
+  To update the demo branch from main, go the other way:
+
+      git checkout $DEMO_BRANCH && git merge main
+
+EOF
+  exit 1
+fi
+exit 0
