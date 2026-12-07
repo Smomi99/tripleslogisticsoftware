@@ -22,8 +22,11 @@ import type { TenantDb } from './tenant-client';
  * Which bookings are on it
  *   Outbound: every house bill BL Print issued and nobody cancelled. One line
  *   per bill; a bill covering several bookings (CR-005) adds up all of them.
- *   Inbound: every booking whose arrival was confirmed (Depart / Arrive). One
- *   line per booking. Its bill numbers are its sent Shipment Advise's: the
+ *   Inbound: every booking whose Shipment Advise has been sent, or whose
+ *   arrival was confirmed (Depart / Arrive). Bangladesh Bank wants a shipment
+ *   in the month of its ETD, not after it lands (owner, 2026-12-07), and the
+ *   sent advise is where the agent's ETD is on record. One line per booking.
+ *   Its bill numbers are its sent Shipment Advise's: the
  *   Agent HBL No (the IGM Update HBL when that is blank) and the MBL No, both
  *   dated with the advise's ETD.
  *
@@ -443,7 +446,11 @@ function arrivalEtd(shipment: ArrivalRow, dayOf: (d: Date) => string): string {
   return arrived === undefined ? '' : isoDay(arrived);
 }
 
-/** Live inbound bookings that have arrived, whose ETD falls in the period (see the top). */
+/**
+ * Live inbound bookings that have sailed, whose ETD falls in the period (see
+ * the top). Sailed is a sent advise or a confirmed arrival: the arrival is
+ * not waited for (owner, 2026-12-07).
+ */
 async function arrivals(
   db: TenantDb,
   zone: string,
@@ -457,11 +464,15 @@ async function arrivals(
       deletedAt: null,
       status: { not: 'CANCELLED' },
       quotation: { movementType: 'INBOUND' },
-      milestones: { some: { kind: 'ARRIVED', deletedAt: null } },
-      OR: [
-        { adviseBookings: { some: { ...SENT_ADVISE, advise: { ...SENT_ADVISE.advise, etd: stamp } } } },
-        { ...noAdviseEtd, etd: day },
-        { ...noAdviseEtd, etd: null, milestones: { some: { kind: 'ARRIVED', deletedAt: null, confirmedOn: day } } },
+      AND: [
+        { OR: [{ adviseBookings: { some: SENT_ADVISE } }, { milestones: { some: { kind: 'ARRIVED', deletedAt: null } } }] },
+        {
+          OR: [
+            { adviseBookings: { some: { ...SENT_ADVISE, advise: { ...SENT_ADVISE.advise, etd: stamp } } } },
+            { ...noAdviseEtd, etd: day },
+            { ...noAdviseEtd, etd: null, milestones: { some: { kind: 'ARRIVED', deletedAt: null, confirmedOn: day } } },
+          ],
+        },
       ],
       ...(onlyWithAgentCost
         ? {

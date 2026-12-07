@@ -177,8 +177,10 @@ shows a dash where the print leaves a line off.
 The advise's ETD is also what **places every BB Report line in its period** (owner, 2026-12-01),
 outbound and inbound alike: the advise's ETD (an inbound booking's sent advise), else the booking's
 own ETD, else — with no ETD on record — the line's old date (Laden on Board, or the inbound arrival
-confirmation), so no line goes missing. Which bookings qualify does not change: an issued house bill
-outbound, a confirmed arrival inbound. An outbound HBL is still printed with its Laden on Board date.
+confirmation), so no line goes missing. Which bookings qualify: an issued house bill outbound; inbound,
+a sent advise or a confirmed arrival — Bangladesh Bank wants a shipment in the month of its ETD, so
+the arrival is not waited for (owner, 2026-12-07). An outbound HBL is still printed with its Laden on
+Board date.
 
 ### 2.2B An import's BL: the agent's HBL, or Skip BL — owner request, 2026-12-01
 

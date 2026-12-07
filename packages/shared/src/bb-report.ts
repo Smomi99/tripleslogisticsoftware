@@ -128,9 +128,9 @@ export interface BbReportDto {
     shipments: BbRowDto[];
   };
   appex98: {
-    /** Part A: earlier arrivals still owed to the agent at the end of the period. */
+    /** Part A: earlier inbound bookings still owed to the agent at the end of the period. */
     outstanding: BbRowDto[];
-    /** Part B: arrivals in the period. */
+    /** Part B: inbound bookings with their ETD in the period, arrived or not (owner, 2026-12-07). */
     shipments: BbRowDto[];
     /** §2: payments made to the agents in the period. */
     payments: BbPaymentRowDto[];
