@@ -2,9 +2,12 @@
 # demo-data guard (DEMO_BRANCH.md) — installed by `pnpm demo:guard`.
 #
 # A fast-forward merge makes no merge commit, so pre-merge-commit never sees
-# it. When `git merge demo-data` (or a pull) has just fast-forwarded another
-# branch onto the demo branch, this puts that branch back where it was.
-# `reset --keep` refuses rather than lose uncommitted work.
+# it. When `git merge demo-data` (or a pull) has just brought the demo branch
+# into another branch, this puts that branch back where it was.
+#
+# `reset --merge`, not `--keep`: git still counts the merge as in progress
+# while this hook runs, and `--keep` refuses then. Both keep uncommitted work;
+# `--merge` is what `git merge --abort` itself uses.
 
 MARKER=DEMO_BRANCH.md
 DEMO_BRANCH=demo-data
@@ -14,7 +17,7 @@ branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
 git cat-file -e "HEAD:$MARKER" 2>/dev/null || exit 0
 git cat-file -e "ORIG_HEAD:$MARKER" 2>/dev/null && exit 0
 
-if git reset --quiet --keep ORIG_HEAD; then
+if git reset --quiet --merge ORIG_HEAD; then
   cat >&2 <<EOF
 
   Undone: that merge brought the $DEMO_BRANCH branch (dummy data) into
@@ -33,7 +36,7 @@ else
   "${branch:-this branch}", and it could not be undone automatically.
   Put it back by hand, and do not push it:
 
-      git reset --keep ORIG_HEAD
+      git reset --merge ORIG_HEAD
 
 EOF
 fi

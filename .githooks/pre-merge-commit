@@ -13,7 +13,9 @@ branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
 # A branch cut from demo-data already carries the marker; it may take more of it.
 git cat-file -e "HEAD:$MARKER" 2>/dev/null && exit 0
 
-if git cat-file -e "MERGE_HEAD:$MARKER" 2>/dev/null; then
+# The index already holds the merge result when this runs; MERGE_HEAD may not
+# be readable yet, so the index is what is asked.
+if git cat-file -e ":$MARKER" 2>/dev/null; then
   cat >&2 <<EOF
 
   Stopped: this merge would bring the $DEMO_BRANCH branch (dummy data) into
