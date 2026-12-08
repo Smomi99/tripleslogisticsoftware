@@ -2,16 +2,23 @@
 
 import {
   carryRateEdits,
+  fillRateProfit,
   fillSeller,
   fillSharedField,
   type InquiryReadNewPortDto,
   isoCurrency,
+  isProfitValue,
   type LookupOption,
   missingRateFields,
+  previewSellPrice,
+  PROFIT_TYPE_LABEL,
+  PROFIT_TYPES,
+  type ProfitType,
   PURCHASE_SOURCE_LABEL,
   type PurchaseSourceType,
   purchasePrice,
   type RateChargeChoice,
+  type RateMode,
   type RateQueueItem,
   type RateReadChargeDto,
   sellerOf,
@@ -100,6 +107,8 @@ export function RateAiPanel({
   options,
   canAddPort,
   canAddCostHead,
+  mode,
+  canManageProfit,
   adding,
   onQueue,
   onChoose,
@@ -112,6 +121,9 @@ export function RateAiPanel({
   options: OfferOptions;
   canAddPort: boolean;
   canAddCostHead: boolean;
+  mode: RateMode;
+  /** §4 rule 6: the profit, and the sell price it makes, only for the price team. */
+  canManageProfit: boolean;
   /** How far the adding has got, while it runs. */
   adding: { done: number; total: number } | null;
   onQueue: (queue: RateQueueItem[]) => void;
@@ -163,7 +175,9 @@ export function RateAiPanel({
   if (undecided.length > 0) {
     needs.push(`Say where ${undecided.map((e) => e.charge.name).join(', ')} goes in step 3.`);
   }
-  const canAdd = ready > 0 && undecided.length === 0;
+  const profitUnread = canManageProfit && ticked.some((item) => !isProfitValue(item.draft.profitValue));
+  if (profitUnread) needs.push('Enter the profit in step 1 as a number, e.g. 5 or 12.5.');
+  const canAdd = ready > 0 && undecided.length === 0 && !profitUnread;
 
   return (
     <section
@@ -193,7 +207,13 @@ export function RateAiPanel({
         )}
 
         <Step number={1} title="Fill in once, for every rate">
-          <SharedFields id={id} offer={offer} options={options} onQueue={onQueue} />
+          <SharedFields
+            id={id}
+            offer={offer}
+            options={options}
+            canManageProfit={canManageProfit}
+            onQueue={onQueue}
+          />
         </Step>
 
         <Step number={2} title="Check the prices">
@@ -225,7 +245,14 @@ export function RateAiPanel({
                     {tiers.map((tier) => (
                       <label key={tier.id} className="flex flex-col gap-1">
                         <span className="label-manifest">{tier.code}</span>
-                        <Price item={item} index={index} tier={tier} queue={queue} onQueue={onQueue} />
+                        <Price
+                          item={item}
+                          index={index}
+                          tier={tier}
+                          queue={queue}
+                          sell={canManageProfit ? mode : null}
+                          onQueue={onQueue}
+                        />
                       </label>
                     ))}
                   </div>
@@ -299,7 +326,14 @@ export function RateAiPanel({
                       {tiers.map((tier) => (
                         <td key={tier.id} className="w-px px-2 py-2">
                           <div className="w-24">
-                            <Price item={item} index={index} tier={tier} queue={queue} onQueue={onQueue} />
+                            <Price
+                              item={item}
+                              index={index}
+                              tier={tier}
+                              queue={queue}
+                              sell={canManageProfit ? mode : null}
+                              onQueue={onQueue}
+                            />
                           </div>
                         </td>
                       ))}
@@ -397,11 +431,13 @@ function SharedFields({
   id,
   offer,
   options,
+  canManageProfit,
   onQueue,
 }: {
   id: string;
   offer: OfferFlow;
   options: OfferOptions;
+  canManageProfit: boolean;
   onQueue: (queue: RateQueueItem[]) => void;
 }) {
   const { queue, today } = offer;
@@ -496,6 +532,7 @@ function SharedFields({
         {date('validFrom', 'Valid from')}
         {date('validTo', 'Valid to')}
         {dropdown('currencyId', 'Currency', options.currencies)}
+        {canManageProfit && <ProfitFields id={id} queue={queue} onQueue={onQueue} />}
       </div>
       {lapsed && (
         <p className={NOTICE}>
@@ -503,6 +540,63 @@ function SharedFields({
           to if it was extended. If not, the rates are saved as expired and sales cannot quote them.
         </p>
       )}
+    </>
+  );
+}
+
+/**
+ * The profit on every rate, as the add row's Profit and Value. It starts at 5
+ * percent (OFFER_PROFIT); the sell price it makes shows under each buy price.
+ */
+function ProfitFields({
+  id,
+  queue,
+  onQueue,
+}: {
+  id: string;
+  queue: RateQueueItem[];
+  onQueue: (queue: RateQueueItem[]) => void;
+}) {
+  // With nothing ticked there is nothing to differ: the fields are just empty.
+  const waiting = queue.some((item) => item.state === 'waiting');
+  const type = waiting ? sharedRateValue(queue, (draft) => draft.profitType) : '';
+  const value = waiting ? sharedRateValue(queue, (draft) => draft.profitValue) : '';
+  const differs = 'Different on each rate. A change here sets every rate.';
+  return (
+    <>
+      <Field id={`${id}-profitType`} label="Profit" hint={type === null ? differs : undefined}>
+        <Select
+          id={`${id}-profitType`}
+          value={type ?? ''}
+          onChange={(e) => onQueue(fillRateProfit(queue, { profitType: e.target.value }))}
+        >
+          {(type === null || type === '') && (
+            <option value="">{type === null ? 'Different on each rate' : 'Select'}</option>
+          )}
+          {PROFIT_TYPES.map((profitType) => (
+            <option key={profitType} value={profitType}>
+              {PROFIT_TYPE_LABEL[profitType]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field
+        id={`${id}-profitValue`}
+        label="Value"
+        hint={value === null && type !== null ? differs : undefined}
+        error={value !== null && !isProfitValue(value) ? 'Enter a number, e.g. 5 or 12.5.' : undefined}
+      >
+        <Input
+          id={`${id}-profitValue`}
+          numeric
+          inputMode="decimal"
+          value={value ?? ''}
+          aria-invalid={value !== null && !isProfitValue(value)}
+          aria-describedby={value !== null && !isProfitValue(value) ? `${id}-profitValue-error` : undefined}
+          onChange={(e) => onQueue(fillRateProfit(queue, { profitValue: e.target.value }))}
+          className="text-right"
+        />
+      </Field>
     </>
   );
 }
@@ -538,34 +632,54 @@ function Tick({
   );
 }
 
+/** As the server stores it: anything but Percent is Flat. */
+const profitTypeOf = (value: string): ProfitType => (value === 'PERCENT' ? 'PERCENT' : 'FLAT');
+
 function Price({
   item,
   index,
   tier,
   queue,
+  sell,
   onQueue,
 }: RateProps & {
   tier: { id: string; code: string; label: string };
   queue: RateQueueItem[];
+  /** The mode to work the sell price out in; null when it is not shown. */
+  sell: RateMode | null;
   onQueue: (queue: RateQueueItem[]) => void;
 }) {
+  const buy = item.draft.prices[tier.id] ?? '';
+  const { profitType, profitValue } = item.draft;
+  // A preview, as the Price Add-on shows one: the database works out the stored figure.
+  const sellPrice =
+    sell === null || buy.trim() === '' || !isProfitValue(profitValue)
+      ? null
+      : previewSellPrice(buy, profitTypeOf(profitType), profitValue.trim() === '' ? '0' : profitValue, sell);
   return (
-    <Input
-      numeric
-      inputMode="decimal"
-      aria-label={`${tier.label}, ${offerLane(item)}`}
-      value={item.draft.prices[tier.id] ?? ''}
-      disabled={item.state !== 'waiting'}
-      onChange={(e) =>
-        onQueue(
-          carryRateEdits(queue, index, {
-            ...item.draft,
-            prices: { ...item.draft.prices, [tier.id]: e.target.value },
-          }),
-        )
-      }
-      className="text-right"
-    />
+    <div className="flex flex-col gap-1">
+      <Input
+        numeric
+        inputMode="decimal"
+        aria-label={`${tier.label}, ${offerLane(item)}`}
+        value={buy}
+        disabled={item.state !== 'waiting'}
+        onChange={(e) =>
+          onQueue(
+            carryRateEdits(queue, index, {
+              ...item.draft,
+              prices: { ...item.draft.prices, [tier.id]: e.target.value },
+            }),
+          )
+        }
+        className="text-right"
+      />
+      {sellPrice !== null && sellPrice !== '—' && (
+        <p className="text-right text-cell text-steel">
+          Sell <span className="font-mono tabular-nums text-hull">{sellPrice}</span>
+        </p>
+      )}
+    </div>
   );
 }
 
