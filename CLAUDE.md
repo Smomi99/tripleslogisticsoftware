@@ -763,9 +763,11 @@ all the message gives.
 **Purchase: one rate per lane, one short form** (owner, 2026-12-03; made simpler the same day). A
 carrier's, agent's or airline's offer is read once into one draft rate per lane (at most 60). While
 it is open its form takes the add row's place, in three steps: (1) **Fill in once, for every
-rate** — carrier, bought from, goods type, dates, currency; (2) **Check the prices** — a table of
-the lanes with the prices as inputs, a tick to leave one out, and the missing port beside the lane
-that needs it; (3) **Extra charges and remarks**. A bar that stays in sight says what is still
+rate** — carrier, bought from, goods type, dates, currency, and for the price team the profit,
+**5 percent to start** (owner, 2026-12-08; `OFFER_PROFIT`), set on every rate at once; (2) **Check
+the prices** — a table of the lanes with the prices as inputs, the sell price under each for the
+price team, a tick to leave one out, and the missing port beside the lane that needs it; (3)
+**Extra charges and remarks**. A bar that stays in sight says what is still
 needed and holds the one button, **Add N rates**, which adds every ticked rate with nothing
 missing. Each goes through the ordinary `POST /purchase/rates`, with its refusal of a second
 published rate on one lane; a refused rate stays in the form with the reason. **Edit** opens one

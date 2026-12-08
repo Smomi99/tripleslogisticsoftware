@@ -8,6 +8,7 @@ import {
   type FreightRateDto,
   type InquiryReadNewPortDto,
   type LookupOption,
+  OFFER_PROFIT,
   type PortDto,
   portLabel,
   PROFIT_TYPES,
@@ -502,7 +503,7 @@ export function RateEntryScreen({
           destination,
           notes,
           newPorts,
-          draft: { ...emptyDraft(''), ...prefill },
+          draft: { ...emptyDraft(''), ...prefill, ...(options.canManageProfit ? OFFER_PROFIT : {}) },
           state: 'waiting',
           error: null,
         })),
@@ -747,6 +748,8 @@ export function RateEntryScreen({
           options={options}
           canAddPort={can('SETTING.SEA_AIR_PORT.CREATE')}
           canAddCostHead={can('SETTING.COST_HEAD.CREATE')}
+          mode={mode}
+          canManageProfit={options.canManageProfit}
           adding={adding}
           onQueue={(queue) => setOffer({ ...offer, queue })}
           onChoose={chooseCharge}

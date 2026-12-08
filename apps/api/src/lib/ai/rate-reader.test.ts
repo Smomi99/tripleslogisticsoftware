@@ -1,8 +1,12 @@
 import {
   carryRateEdits,
+  fillRateProfit,
   fillSeller,
   fillSharedField,
+  isProfitValue,
   missingRateFields,
+  OFFER_PROFIT,
+  previewSellPrice,
   type RateDraftFields,
   type RateMode,
   type RateQueueItem,
@@ -681,6 +685,39 @@ describe('working through the drafts', () => {
       const two = [item('A', { carrierId: '51' }), item('B', { carrierId: '52' })];
       expect(withSellerFromCarrier(two)).toEqual(two);
       expect(withSellerFromCarrier([item('A')])).toEqual([item('A')]);
+    });
+  });
+
+  describe('the profit (owner, 2026-12-08)', () => {
+    it('starts at 5 percent, and the sell price under each buy price is the database\u2019s', () => {
+      expect(OFFER_PROFIT).toEqual({ profitType: 'PERCENT', profitValue: '5' });
+      // The owner's sheet: 2440 / 3080 / 2490 bought, as sales will see them.
+      expect(previewSellPrice('2440', 'PERCENT', '5', 'SEA_FCL')).toBe('2,562');
+      expect(previewSellPrice('3080', 'PERCENT', '5', 'SEA_FCL')).toBe('3,234');
+      expect(previewSellPrice('2490', 'PERCENT', '5', 'SEA_FCL')).toBe('2,615');
+      expect(previewSellPrice('2.30', 'PERCENT', '5', 'AIR')).toBe('2.42');
+    });
+
+    it('sets the profit on every rate not added yet, even where they differed', () => {
+      const queue = [
+        item('A', OFFER_PROFIT),
+        item('B', { profitType: 'FLAT', profitValue: '100' }),
+        item('C', OFFER_PROFIT, 'skipped'),
+        item('D', OFFER_PROFIT, 'added'),
+      ];
+      expect(sharedRateValue(queue, (d) => d.profitValue)).toBeNull();
+      const next = fillRateProfit(queue, { profitValue: '8' });
+      expect(next.map((i) => [i.draft.profitType, i.draft.profitValue])).toEqual([
+        ['PERCENT', '8'],
+        ['FLAT', '8'],
+        ['PERCENT', '8'],
+        ['PERCENT', '5'],
+      ]);
+    });
+
+    it('takes a blank or a number as the server does, nothing else', () => {
+      for (const ok of ['', ' ', '5', '12.5', '0.0001']) expect(isProfitValue(ok), ok).toBe(true);
+      for (const bad of ['5%', '-5', '1.23456', 'five', '1,000']) expect(isProfitValue(bad), bad).toBe(false);
     });
   });
 

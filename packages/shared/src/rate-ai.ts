@@ -274,6 +274,32 @@ export function withSellerFromCarrier<D extends RateDraftFields>(
   return carrier === null || carrier === '' ? queue : fillSharedField(queue, 'carrierId', carrier);
 }
 
+// ------------------------------------------------------------------ the profit
+
+/**
+ * The profit a rate read from a message starts with (owner, 2026-12-08): 5
+ * percent on each buy price, in sight in step 1 with the sell price under each
+ * buy price, and changeable before Add. Only for someone who may set profit;
+ * for anyone else the server stores none, as for a rate typed by hand.
+ */
+export const OFFER_PROFIT = { profitType: 'PERCENT', profitValue: '5' } as const;
+
+/** What the server takes as a profit: blank (none) or a number of up to 4 places. */
+export const isProfitValue = (value: string): boolean =>
+  value.trim() === '' || /^\d{1,14}(\.\d{1,4})?$/.test(value.trim());
+
+/**
+ * Sets the profit on every rate not added yet. It is a pricing choice the
+ * message never makes, so unlike the fields read from it, it goes on every
+ * rate, not only the blank ones.
+ */
+export function fillRateProfit<D extends RateDraftFields>(
+  queue: RateQueueItem<D>[],
+  profit: Partial<Pick<RateDraftFields, 'profitType' | 'profitValue'>>,
+): RateQueueItem<D>[] {
+  return queue.map((item) => (item.state === 'added' ? item : { ...item, draft: { ...item.draft, ...profit } }));
+}
+
 // ------------------------------------------------------- settling the charges
 
 /** Where a charge the workspace has no cost head for goes. */
