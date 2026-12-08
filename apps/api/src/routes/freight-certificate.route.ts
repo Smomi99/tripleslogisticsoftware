@@ -18,6 +18,7 @@ import {
   fieldsOf,
   figureDto,
   loadCertificateInvoice,
+  latestFor,
   lockedReason,
   prefillFields,
 } from '../lib/freight-certificate';
@@ -70,7 +71,8 @@ freightCertificateRouter.get(PATH, requirePermission(`${FEATURE}.VIEW`), async (
     const existing = invoice.freightCertificates[0] ?? null;
     if (invoice.shipment === null) throw new HttpError(409, 'NOT_CERTIFIABLE', locked ?? 'There is no shipment to certify.');
 
-    const fields = existing === null ? await prefillFields(db, invoice, dayOf(new Date())) : fieldsOf(existing);
+    const today = dayOf(new Date());
+    const fields = existing === null ? await prefillFields(db, invoice, today) : fieldsOf(existing);
     let figure;
     if (existing === null) {
       const next = await dollarFigure(db, auth.tenantId, invoice, fields.certificateDate);
@@ -88,6 +90,11 @@ freightCertificateRouter.get(PATH, requirePermission(`${FEATURE}.VIEW`), async (
       certificate: existing === null ? null : certificateDto(existing, baseCode),
       fields,
       figure,
+      // Only where it can still be brought up to date.
+      latest:
+        existing === null || locked !== null
+          ? null
+          : await latestFor(db, auth.tenantId, invoice, existing, baseCode, today),
       lockedReason: locked,
       printable: existing !== null && invoice.status !== 'CANCELLED',
     };

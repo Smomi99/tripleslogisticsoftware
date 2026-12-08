@@ -1,7 +1,10 @@
-import type {
-  FreightCertificateDto,
-  FreightCertificateFields,
-  FreightCertificateFigureDto,
+import {
+  CERTIFICATE_BOOKING_FIELDS,
+  type CertificateBookingField,
+  type FreightCertificateDto,
+  type FreightCertificateFields,
+  type FreightCertificateFigureDto,
+  type FreightCertificateLatestDto,
 } from '@ff/shared';
 
 import { Prisma } from '../generated/prisma/client';
@@ -268,4 +271,47 @@ export function columnsOf(fields: FreightCertificateFields): Omit<
     portOfLoading: fields.portOfLoading,
     portOfDelivery: fields.portOfDelivery,
   };
+}
+
+// ------------------------------------------------------------- what moved on
+
+/** "Shafidi  Exports" and "shafidi exports" say the same. */
+const loose = (text: string | null): string => (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Where a saved certificate no longer matches what it was made from, or null.
+ *
+ * The figure is what saving now would record (it follows the invoice, which
+ * can still be edited after it is sent). The booking's facts are offered only
+ * where the booking says something and the certificate says otherwise: a box
+ * the booking leaves empty never empties the certificate's.
+ */
+export async function latestFor(
+  db: TenantDb,
+  tenantId: bigint,
+  invoice: CertificateInvoiceRow,
+  existing: CertificateRow,
+  baseCurrencyCode: string,
+  today: string,
+): Promise<FreightCertificateLatestDto | null> {
+  let figure: FreightCertificateFigureDto | null = null;
+  try {
+    const now = await dollarFigure(db, tenantId, invoice, day(existing.certificateDate) ?? today);
+    if (!now.amount.equals(existing.amount) || !now.rate.equals(existing.conversionRate)) {
+      figure = figureDto(now.amount, now.rate, baseCurrencyCode);
+    }
+  } catch (error) {
+    // No dollar to state it in: saving would say why; opening the screen should not fail.
+    if (!(error instanceof HttpError)) throw error;
+  }
+
+  const booking = await prefillFields(db, invoice, today);
+  const stored = fieldsOf(existing);
+  const fields: Partial<Record<CertificateBookingField, string>> = {};
+  for (const name of CERTIFICATE_BOOKING_FIELDS) {
+    const said = booking[name];
+    if (said !== null && loose(said) !== loose(stored[name])) fields[name] = said;
+  }
+
+  return figure === null && Object.keys(fields).length === 0 ? null : { figure, fields };
 }

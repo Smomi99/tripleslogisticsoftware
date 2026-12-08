@@ -2,9 +2,12 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  type CertificateBookingField,
   type FreightCertificateDto,
   type FreightCertificateFields,
+  type FreightCertificateFigureDto,
   freightCertificateLabels,
+  type FreightCertificateLatestDto,
   type FreightCertificateSaveInput,
   freightCertificateSaveSchema,
   type FreightCertificateViewDto,
@@ -107,7 +110,9 @@ export default function FreightCertificatePage({ params }: { params: Promise<{ i
       back={back}
       onSaved={(saved) => {
         // Only a standing invoice can be saved against, so it is printable now.
-        setView({ ...view, certificate: saved, fields: saved.fields, figure: saved, printable: true });
+        setView({ ...view, certificate: saved, fields: saved.fields, figure: saved, latest: null, printable: true });
+        // Read again, in case the booking moved on while the form was open.
+        void load();
       }}
     />
   );
@@ -130,6 +135,7 @@ function CertificateForm({
   const certificate = view.certificate;
   const labels = freightCertificateLabels(view.isAir);
   const figure = view.figure;
+  const latest = view.latest;
 
   const writable =
     view.lockedReason === null && (certificate === null ? can(`${FEATURE}.CREATE`) : can(`${FEATURE}.EDIT`));
@@ -139,6 +145,7 @@ function CertificateForm({
     register,
     handleSubmit,
     setError,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<FreightCertificateSaveInput>({
     resolver: zodResolver(freightCertificateSaveSchema),
@@ -179,6 +186,15 @@ function CertificateForm({
     }
   }
 
+  /** The booking's details put into the form, waiting for Save changes. */
+  const [usedLatest, setUsedLatest] = useState(false);
+  function fillFromBooking(latest: FreightCertificateLatestDto): void {
+    for (const [name, value] of Object.entries(latest.fields) as [CertificateBookingField, string][]) {
+      setValue(name, value, { shouldDirty: true, shouldValidate: true });
+    }
+    setUsedLatest(true);
+  }
+
   /** register() plus the aria wiring every field here needs. */
   const field = (name: keyof FreightCertificateSaveInput) => ({
     id: name,
@@ -217,6 +233,20 @@ function CertificateForm({
         <p className="rounded-manifest border border-signal/30 bg-signal/5 px-3 py-2 text-body text-hull">
           {view.lockedReason} The certificate cannot be {certificate === null ? 'made' : 'changed'} now.
         </p>
+      )}
+
+      {latest !== null && (
+        <LatestNotice
+          latest={latest}
+          stored={view.fields}
+          storedFigure={figure}
+          labels={labels}
+          writable={writable}
+          used={usedLatest}
+          saving={isSubmitting}
+          onUse={() => fillFromBooking(latest)}
+          onSave={() => void submit()}
+        />
       )}
 
       {/* The figure is the invoice's, not the operator's — shown, never typed. */}
@@ -315,5 +345,109 @@ function CertificateForm({
         )}
       </form>
     </div>
+  );
+}
+
+/**
+ * A saved certificate that no longer says what its invoice and booking say
+ * (owner, 2026-12-08). It keeps its own copy, so the change is offered, never
+ * made behind the operator's back: the booking's details go into the form for
+ * a look, and Save changes keeps them and brings the total up to date.
+ */
+function LatestNotice({
+  latest,
+  stored,
+  storedFigure,
+  labels,
+  writable,
+  used,
+  saving,
+  onUse,
+  onSave,
+}: {
+  latest: FreightCertificateLatestDto;
+  stored: FreightCertificateFields;
+  storedFigure: FreightCertificateFigureDto;
+  labels: ReturnType<typeof freightCertificateLabels>;
+  writable: boolean;
+  used: boolean;
+  saving: boolean;
+  onUse: () => void;
+  onSave: () => void;
+}) {
+  const label: Record<CertificateBookingField, string> = {
+    shipperText: 'Shipper / Exporter Name and Address',
+    packages: 'Cartons/Bales',
+    commodity: 'Commodity',
+    blNo: labels.blNo,
+    portOfLoading: labels.portOfLoading,
+    portOfDelivery: labels.portOfDelivery,
+  };
+  const fields = Object.entries(latest.fields) as [CertificateBookingField, string][];
+  const figure = latest.figure;
+  const oneLine = (text: string | null): string => (text ?? '').replace(/\s*\n\s*/g, ', ').trim();
+
+  return (
+    <section
+      role="status"
+      aria-label="This certificate is out of date"
+      className="flex flex-col gap-2 rounded-card border border-signal/30 bg-signal/10 p-4 text-body text-signal-ink"
+    >
+      <p className="font-semibold">This certificate is out of date.</p>
+      {figure !== null &&
+        (Number(figure.amount) !== Number(storedFigure.amount) ? (
+          <p>
+            The invoice now comes to <span className="font-mono tabular-nums">USD {amount(figure.amount)}</span>;
+            this certificate says <span className="font-mono tabular-nums">USD {amount(storedFigure.amount)}</span>.
+          </p>
+        ) : (
+          <p>
+            The dollar rate is now{' '}
+            <span className="font-mono tabular-nums">
+              1 USD = {Number(figure.conversionRate).toString()} {figure.baseCurrencyCode}
+            </span>
+            ; this certificate says{' '}
+            <span className="font-mono tabular-nums">{Number(storedFigure.conversionRate).toString()}</span>.
+          </p>
+        ))}
+      {fields.length > 0 && (
+        <>
+          <p>The booking says:</p>
+          <ul className="list-disc pl-5">
+            {fields.map(([name, value]) => (
+              <li key={name}>
+                {label[name]}: <span className="font-medium">{oneLine(value)}</span>{' '}
+                <span className="text-steel">
+                  (this certificate: {stored[name] === null ? 'blank' : oneLine(stored[name])})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!writable ? (
+        <p className="text-steel">Someone who can edit freight certificates can bring it up to date.</p>
+      ) : used || fields.length === 0 ? (
+        <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
+          <Button className="max-sm:w-full" disabled={saving} onClick={onSave}>
+            {saving ? 'Saving…' : 'Save changes'}
+          </Button>
+          <p className="text-cell">
+            {used
+              ? 'The booking\u2019s details are in the form below. Check them, then save.'
+              : 'Nothing you typed changes.'}
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
+          <Button variant="secondary" className="max-sm:w-full" onClick={onUse}>
+            Use the booking&rsquo;s details
+          </Button>
+          <p className="text-cell">
+            They go into the form for you to check. Invoice No, Exp No and LC stay as you typed them.
+          </p>
+        </div>
+      )}
+    </section>
   );
 }

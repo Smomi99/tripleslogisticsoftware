@@ -1214,6 +1214,23 @@ describe('Freight Certificate (the client’s sample of 2026-10-18)', () => {
     expect(pdf.headers['content-disposition']).toContain(`${before.code}.pdf`);
   });
 
+  it('says where it no longer matches the booking, and saving brings it up to date (owner, 2026-12-08)', async () => {
+    const view = (await asA().get(certificate())).body.data;
+    expect(view.latest, JSON.stringify(view.latest)).not.toBeNull();
+    // The invoice has not changed since the certificate was saved.
+    expect(view.latest.figure).toBeNull();
+    // The booking names the shipper without the address line typed onto the certificate.
+    expect(view.latest.fields.shipperText).toBe('Shafidi Exports A');
+    // The ports agree, and the BL number typed by hand is not offered away: the booking has none.
+    expect(view.latest.fields).not.toHaveProperty('portOfLoading');
+    expect(view.latest.fields).not.toHaveProperty('blNo');
+
+    const saved = await asA().patch(certificate()).send({ ...view.fields, ...view.latest.fields });
+    expect(saved.status, JSON.stringify(saved.body.error ?? {})).toBe(200);
+    expect(saved.body.data.fields).toMatchObject({ blNo: 'TSL-HBL-0001', expNo: 'EXP-0099-2026', lcNo: 'LC 0001' });
+    expect((await asA().get(certificate())).body.data.latest).toBeNull();
+  });
+
   it('will not certify an invoice raised without a booking', async () => {
     const other = await asA()
       .post('/debit-invoices')

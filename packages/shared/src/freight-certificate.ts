@@ -98,6 +98,29 @@ export interface FreightCertificateDto extends FreightCertificateFigureDto {
   updatedAt: string;
 }
 
+/**
+ * The booking's facts a certificate starts from. They are copied when it is
+ * made, so a later change to the booking or its advise does not reach it on its
+ * own (owner, 2026-12-08: "if any change is added it won't update").
+ */
+export const CERTIFICATE_BOOKING_FIELDS = [
+  'shipperText',
+  'packages',
+  'commodity',
+  'blNo',
+  'portOfLoading',
+  'portOfDelivery',
+] as const;
+export type CertificateBookingField = (typeof CERTIFICATE_BOOKING_FIELDS)[number];
+
+/** Where a saved certificate no longer says what the invoice and the booking say. */
+export interface FreightCertificateLatestDto {
+  /** The figure saving now would record, when it is not the one the certificate holds. */
+  figure: FreightCertificateFigureDto | null;
+  /** What the booking says now, for each fact the certificate says otherwise. */
+  fields: Partial<Record<CertificateBookingField, string>>;
+}
+
 /** What the Freight Certificate screen opens on. */
 export interface FreightCertificateViewDto {
   debitInvoiceId: string;
@@ -111,6 +134,11 @@ export interface FreightCertificateViewDto {
   fields: FreightCertificateFields;
   /** The certificate's stored figure, or what making one now would record. */
   figure: FreightCertificateFigureDto;
+  /**
+   * On a saved certificate that can still be changed: what has moved on since.
+   * Null when nothing has, and on a new or locked one.
+   */
+  latest: FreightCertificateLatestDto | null;
   /** Null while it can be made or changed; otherwise why not. */
   lockedReason: string | null;
   /** There is a certificate, and its invoice still stands. */
