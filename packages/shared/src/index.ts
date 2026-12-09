@@ -37,6 +37,7 @@ export * from './inquiry-ai';
 export * from './rate-ai';
 export * from './bl-ai';
 export * from './ledger';
+export * from './month-wise-shipment';
 export * from './local-sales';
 export * from './milestone';
 export * from './notification-team';

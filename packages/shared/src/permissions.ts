@@ -864,6 +864,8 @@ export const FEATURES: readonly FeatureDefinition[] = [
   { module: 'REPORT', feature: 'REPORT.LIFTING_REPORT', label: 'Lifting Report', actions: READ_ONLY },
   { module: 'REPORT', feature: 'REPORT.CUSTOMER_WISE_SHIPMENT', label: 'Customer-wise Shipment', actions: READ_ONLY },
   { module: 'REPORT', feature: 'REPORT.COUNTRY_WISE_SHIPMENT', label: 'Country-wise Shipment', actions: READ_ONLY },
+  // Owner request, 2026-12-09: bookings with a sent Shipment Advise, by the month of their ETD.
+  { module: 'REPORT', feature: 'REPORT.MONTH_WISE_SHIPMENT', label: 'Month-wise Shipment', actions: READ_ONLY },
   // Owner request, 2026-11-29: the Bangladesh Bank monthly return (Appendix 5,
   // forms 97, 98 and 99), from the client's `Month of Oct 2026` workbook.
   { module: 'REPORT', feature: 'REPORT.BB_REPORT', label: 'BB Report', actions: READ_ONLY },
