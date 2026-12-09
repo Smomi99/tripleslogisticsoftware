@@ -158,6 +158,8 @@ const ROUTES: Record<string, RouteEntry> = {
   'ACCOUNTS.ACCOUNT_SETUP': '/accounts/account-setup',
   // Owner request, 2026-11-29: the Bangladesh Bank monthly return.
   'REPORT.BB_REPORT': '/report/bb-report',
+  // Owner request, 2026-12-09: sent Shipment Advises by the month of their ETD.
+  'REPORT.MONTH_WISE_SHIPMENT': '/report/month-wise-shipment',
   'CUSTOMER.SHIPMENT': '/portal/shipment',
 };
 
