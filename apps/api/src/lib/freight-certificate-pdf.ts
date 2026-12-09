@@ -27,6 +27,7 @@ export interface FreightCertificatePdfInput {
   expDate: string | null;
   blNo: string | null;
   lcNo: string | null;
+  lcDate: string | null;
   portOfLoading: string | null;
   portOfDelivery: string | null;
   /** US dollars, as stored ("1234.5000"). */
@@ -95,7 +96,7 @@ export function renderFreightCertificatePdf(input: FreightCertificatePdfInput): 
     const pad = 6;
     const valueLeft = left + labelWidth;
     const valueWidth = width - labelWidth;
-    // The two dated rows split the value cell: number · "Date:" · date.
+    // The dated rows (Invoice, Exp, LC) split the value cell: number · "Date:" · date.
     const dateLabelWidth = 50;
     const dateWidth = 90;
     const numberWidth = valueWidth - dateLabelWidth - dateWidth;
@@ -111,7 +112,7 @@ export function renderFreightCertificatePdf(input: FreightCertificatePdfInput): 
       { label: 'Invoice No :', bold: true, number: input.commercialInvoiceNo ?? '', date: dotted(input.commercialInvoiceDate) },
       { label: 'Exp No :', number: input.expNo ?? '', date: dotted(input.expDate) },
       { label: `${labels.blNo} :`, value: input.blNo ?? '' },
-      { label: 'LC/TT/Sales Contract No:', value: input.lcNo ?? '' },
+      { label: 'LC/TT/Sales Contract No:', number: input.lcNo ?? '', date: dotted(input.lcDate) },
       { label: `${labels.portOfLoading}:`, value: input.portOfLoading ?? '' },
       { label: `${labels.portOfDelivery}:`, value: input.portOfDelivery ?? '' },
       {

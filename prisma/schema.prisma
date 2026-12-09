@@ -6977,8 +6977,10 @@ model FreightCertificate {
   expDate               DateTime? @map("exp_date") @db.Date
   /// "Bill of Lading no" — the house air waybill's number on an air booking.
   blNo                  String?   @map("bl_no") @db.VarChar(64)
-  /// "LC/TT/Sales Contract No".
+  /// "LC/TT/Sales Contract No" and its "Date" (the date added by the owner,
+  /// 2026-12-09, as Invoice No and Exp No carry theirs).
   lcNo                  String?   @map("lc_no") @db.VarChar(200)
+  lcDate                DateTime? @map("lc_date") @db.Date
   portOfLoading         String?   @map("port_of_loading") @db.Text
   portOfDelivery        String?   @map("port_of_delivery") @db.Text
 

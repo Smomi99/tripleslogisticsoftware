@@ -9,9 +9,10 @@ import { z } from 'zod';
  * invoice, one per invoice. Decided with the client on 2026-10-18:
  *
  *   - it is saved, with its own number, and can be opened and printed again
- *   - Invoice No, Exp No and LC/TT/Sales Contract No are typed on it (the
- *     product records them nowhere else); everything else starts from the
- *     booking and stays editable
+ *   - Invoice No, Exp No and LC/TT/Sales Contract No, each with its date, are
+ *     typed on it (the product records them nowhere else; the LC date added by
+ *     the owner, 2026-12-09); everything else starts from the booking and stays
+ *     editable
  *   - the figure is the invoice total in US dollars, worked out by the server
  *   - sea and air both; air reads Air Freight, Air Waybill and Airport
  */
@@ -48,6 +49,7 @@ export const freightCertificateSaveSchema = z.object({
   expDate: optionalDate,
   blNo: optionalText(64, 'Keep the number under 64 characters.'),
   lcNo: optionalText(200, 'Keep the LC/TT/Sales Contract No under 200 characters.'),
+  lcDate: optionalDate,
   portOfLoading: optionalText(500, 'Keep the port under 500 characters.'),
   portOfDelivery: optionalText(500, 'Keep the port under 500 characters.'),
 });
