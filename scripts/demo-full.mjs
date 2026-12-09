@@ -1622,7 +1622,7 @@ async function invoices() {
         commodity: pre.commodity || 'Knitted garments',
         commercialInvoiceNo: 'CINV-2026-0912', commercialInvoiceDate: iso(12),
         expNo: `EXP-1033-00${x.code.replace(/\D/g, '').slice(-3)}-2026`, expDate: iso(11),
-        blNo: pre.blNo || '', lcNo: 'LC 0000-2611-0045, Sales Contract SC-26-118',
+        blNo: pre.blNo || '', lcNo: 'LC 0000-2611-0045, Sales Contract SC-26-118', lcDate: iso(40),
         portOfLoading: pre.portOfLoading || '', portOfDelivery: pre.portOfDelivery || '',
       });
       return made2.code ?? made2.certificate?.code ?? 'made';
