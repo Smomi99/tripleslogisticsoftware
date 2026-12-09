@@ -1150,6 +1150,7 @@ describe('Freight Certificate (the client’s sample of 2026-10-18)', () => {
     expDate: TODAY,
     blNo: '',
     lcNo: 'LC 0001',
+    lcDate: TODAY,
     portOfLoading: 'Chittagong A',
     portOfDelivery: 'Hamburg A',
   };
@@ -1175,6 +1176,7 @@ describe('Freight Certificate (the client’s sample of 2026-10-18)', () => {
       commercialInvoiceNo: null,
       expNo: null,
       lcNo: null,
+      lcDate: null,
     });
   });
 
@@ -1186,7 +1188,7 @@ describe('Freight Certificate (the client’s sample of 2026-10-18)', () => {
     expect(made.status, JSON.stringify(made.body.error ?? {})).toBe(201);
     expect(made.body.data.code).toMatch(new RegExp(`^FC-${YEAR}-\\d{6}$`));
     expect(made.body.data).toMatchObject({ amount: '1000.0000', conversionRate: usdRate.toString() });
-    expect(made.body.data.fields).toMatchObject({ expNo: 'EXP-0099-2026', lcNo: 'LC 0001', blNo: null });
+    expect(made.body.data.fields).toMatchObject({ expNo: 'EXP-0099-2026', lcNo: 'LC 0001', lcDate: TODAY, blNo: null });
 
     const again = await asA().post(certificate()).send(typed);
     expect(again.status).toBe(409);

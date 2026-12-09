@@ -37,6 +37,7 @@ export const CERTIFICATE_SELECT = {
   expDate: true,
   blNo: true,
   lcNo: true,
+  lcDate: true,
   portOfLoading: true,
   portOfDelivery: true,
   amount: true,
@@ -219,6 +220,7 @@ export async function prefillFields(
     expDate: null,
     blNo: adviseLink?.advise.houseBlNo ?? null,
     lcNo: null,
+    lcDate: null,
     portOfLoading: shipment.pol.name,
     portOfDelivery: shipment.pod.name,
   };
@@ -236,6 +238,7 @@ export function fieldsOf(row: CertificateRow): FreightCertificateFields {
     expDate: day(row.expDate),
     blNo: row.blNo,
     lcNo: row.lcNo,
+    lcDate: day(row.lcDate),
     portOfLoading: row.portOfLoading,
     portOfDelivery: row.portOfDelivery,
   };
@@ -268,6 +271,7 @@ export function columnsOf(fields: FreightCertificateFields): Omit<
     expDate: date(fields.expDate),
     blNo: fields.blNo,
     lcNo: fields.lcNo,
+    lcDate: date(fields.lcDate),
     portOfLoading: fields.portOfLoading,
     portOfDelivery: fields.portOfDelivery,
   };

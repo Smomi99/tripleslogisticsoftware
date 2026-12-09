@@ -60,6 +60,7 @@ function formValues(fields: FreightCertificateFields): FreightCertificateSaveInp
     expDate: fields.expDate ?? '',
     blNo: fields.blNo ?? '',
     lcNo: fields.lcNo ?? '',
+    lcDate: fields.lcDate ?? '',
     portOfLoading: fields.portOfLoading ?? '',
     portOfDelivery: fields.portOfDelivery ?? '',
   };
@@ -324,8 +325,13 @@ function CertificateForm({
           <Field id="blNo" label={labels.blNo} error={errors.blNo?.message}>
             <Input numeric {...field('blNo')} />
           </Field>
+          <div className="hidden md:block" />
+
           <Field id="lcNo" label="LC/TT/Sales Contract No" error={errors.lcNo?.message}>
             <Input numeric {...field('lcNo')} />
+          </Field>
+          <Field id="lcDate" label="LC/TT/Sales Contract Date" error={errors.lcDate?.message}>
+            <Input type="date" numeric {...field('lcDate')} />
           </Field>
 
           <Field id="portOfLoading" label={labels.portOfLoading} error={errors.portOfLoading?.message}>
