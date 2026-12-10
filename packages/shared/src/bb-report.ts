@@ -116,6 +116,19 @@ export interface BbUnclassifiedDto {
   reason: string;
 }
 
+/**
+ * An outbound house bill whose advise was sent with its ETD in the period, but
+ * which is not issued on BL Print yet: on no form until it is, so the screen
+ * names it to be issued before the return is filed (owner, 2026-12-09).
+ */
+export interface BbNotIssuedDto {
+  /** Every booking the bill covers (CR-005). */
+  bookingNos: string[];
+  hblNo: string;
+  /** The day it is placed by: the advise's ETD, the booking's, or the draft's Laden on Board date. */
+  etd: string;
+}
+
 export interface BbReportDto {
   from: string;
   to: string;
@@ -146,6 +159,7 @@ export interface BbReportDto {
     remitted: BbAmountDto[];
   };
   unclassified: BbUnclassifiedDto[];
+  notIssued: BbNotIssuedDto[];
 }
 
 /** The sheet names in the client's workbook, kept as they wrote them. */

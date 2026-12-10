@@ -1,5 +1,6 @@
 import {
   type BbAmountDto,
+  type BbNotIssuedDto,
   type BbPaymentRowDto,
   type BbReportDto,
   type BbRowDto,
@@ -22,6 +23,8 @@ import type { TenantDb } from './tenant-client';
  * Which bookings are on it
  *   Outbound: every house bill BL Print issued and nobody cancelled. One line
  *   per bill; a bill covering several bookings (CR-005) adds up all of them.
+ *   A bill advised in the period but not issued yet is on no form, and the
+ *   screen names it so it is issued before filing (owner, 2026-12-09).
  *   Inbound: every booking whose Shipment Advise has been sent, or whose
  *   arrival was confirmed (Depart / Arrive). Bangladesh Bank wants a shipment
  *   in the month of its ETD, not after it lands (owner, 2026-12-07), and the
@@ -434,6 +437,53 @@ async function bills(
   });
 }
 
+/**
+ * Outbound bills sent on an advise with their ETD in the period, placed the
+ * way `bills` places an issued one, that BL Print has not issued: on no form
+ * yet, so the screen names them (owner, 2026-12-09). A cancelled draft leaves
+ * its booking back on the advise, and so back on this list.
+ */
+async function notIssued(db: TenantDb, zone: string, period: Period): Promise<BbNotIssuedDto[]> {
+  const { day, stamp } = windows(period, zone);
+  const liveDraft = { deletedAt: null, cancelledAt: null };
+  const rows = await db.shipmentAdvise.findMany({
+    where: {
+      status: 'SENT',
+      deletedAt: null,
+      shipment: { deletedAt: null, status: { not: 'CANCELLED' }, quotation: { movementType: 'OUTBOUND' } },
+      blDrafts: { none: { ...liveDraft, issuedAt: { not: null } } },
+      OR: [
+        { etd: stamp },
+        { etd: null, shipment: { etd: day } },
+        { etd: null, shipment: { etd: null }, blDrafts: { some: { ...liveDraft, ladenOnBoardDate: day } } },
+      ],
+    },
+    select: {
+      houseBlNo: true,
+      etd: true,
+      shipment: { select: { code: true, etd: true } },
+      bookings: { where: { releasedAt: null, deletedAt: null }, select: { shipment: { select: { code: true } } } },
+      blDrafts: { where: liveDraft, take: 1, select: { ladenOnBoardDate: true } },
+    },
+  });
+  const dayOf = dayIn(zone);
+  return rows
+    .map((advise) => {
+      const onBoard = advise.blDrafts[0]?.ladenOnBoardDate ?? null;
+      const etd =
+        advise.etd !== null
+          ? dayOf(advise.etd)
+          : advise.shipment.etd !== null
+            ? isoDay(advise.shipment.etd)
+            : onBoard !== null
+              ? isoDay(onBoard)
+              : '';
+      const bookingNos = new Set([advise.shipment.code, ...advise.bookings.map((b) => b.shipment.code)]);
+      return { bookingNos: [...bookingNos].sort(), hblNo: advise.houseBlNo, etd };
+    })
+    .sort((a, b) => a.etd.localeCompare(b.etd) || a.hblNo.localeCompare(b.hblNo));
+}
+
 /** The sent advise an inbound booking's numbers and ETD are read from (ARRIVAL_SELECT). */
 const SENT_ADVISE = { releasedAt: null, deletedAt: null, advise: { status: 'SENT' as const, deletedAt: null } };
 
@@ -639,5 +689,6 @@ export async function bbReport(db: TenantDb, tenantId: bigint, query: { from: st
       remitted: listOf(remitted),
     },
     unclassified: unclassifiedRows,
+    notIssued: await notIssued(db, zone, { from, to }),
   };
 }

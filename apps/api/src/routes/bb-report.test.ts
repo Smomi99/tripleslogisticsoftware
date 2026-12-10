@@ -48,6 +48,8 @@ interface World {
   bareToken: string;
   /** Every house bill number this workspace made. */
   hbl: Record<string, string>;
+  /** The booking number behind each of them. */
+  bk: Record<string, string>;
 }
 let A: World;
 let B: World;
@@ -245,12 +247,14 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
   };
 
   const hbl: Record<string, string> = {};
+  const bk: Record<string, string> = {};
   let sa = 0;
   /** Advised (with an ETD when given), drafted and (unless told otherwise) issued, on board `date`. */
-  const bill = async (shipment: { id: bigint }, key: string, date: string, issued = true, adviseEtd?: string) => {
+  const bill = async (shipment: { id: bigint; code: string }, key: string, date: string, issued = true, adviseEtd?: string) => {
     sa += 1;
     const houseBlNo = `TSLHBL${tag}${String(sa).padStart(3, '0')}`;
     hbl[key] = houseBlNo;
+    bk[key] = shipment.code;
     const advise = await owner.shipmentAdvise.create({
       data: {
         tenantId, code: `SA-2026-7${tag}${String(sa).padStart(2, '0')}`, seriesYear: 2026, shipmentId: shipment.id, carrierId: carrier.id,
@@ -271,6 +275,23 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
         issuedBy: issued ? issuer.id : null,
       },
     });
+  };
+
+  /** An export's advise sent with its ETD, and no bill drafted from it yet. */
+  const adviseOnly = async (shipment: { id: bigint; code: string }, key: string, etd: string) => {
+    sa += 1;
+    const houseBlNo = `TSLHBL${tag}${String(sa).padStart(3, '0')}`;
+    hbl[key] = houseBlNo;
+    bk[key] = shipment.code;
+    const advise = await owner.shipmentAdvise.create({
+      data: {
+        tenantId, code: `SA-2026-7${tag}${String(sa).padStart(2, '0')}`, seriesYear: 2026, shipmentId: shipment.id, carrierId: carrier.id,
+        transitType: 'DIRECT', polId: ctg, podId: koper, houseBlNo, status: 'DRAFT', etd: new Date(etd),
+      },
+      select: { id: true },
+    });
+    await owner.shipmentAdviseBooking.create({ data: { tenantId, adviseId: advise.id, shipmentId: shipment.id } });
+    await owner.shipmentAdvise.update({ where: { id: advise.id }, data: { status: 'SENT', sentAt: new Date() } });
   };
 
   /**
@@ -328,6 +349,8 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     await bill(await booking('OUTBOUND', null), 'noTos', '2026-10-23');
     await bill(await booking('OUTBOUND', fob), 'unissued', '2026-10-24', false);
     await bill(await booking('OUTBOUND', fob), 'november', '2026-11-02');
+    // Advised with a November ETD, not drafted yet: on no form, named (owner, 2026-12-09).
+    await adviseOnly(await booking('OUTBOUND', fob), 'advisedOnly', '2026-11-04T04:00:00.000Z');
 
     // Placed by ETD (owner, 2026-12-01), whatever the bill's own date.
     // 29 Sep 20:00 UTC is 30 Sep in Dhaka: September, though on board 2 Oct.
@@ -382,6 +405,7 @@ async function makeWorld(name: string, slug: string, tag: string, full: boolean)
     viewToken: await user(`USR-V${tag}`, false, ['REPORT.BB_REPORT.VIEW']),
     bareToken: await user(`USR-N${tag}`, false, ['ACCOUNTS.INCOME_STATEMENT.VIEW']),
     hbl,
+    bk,
   };
 }
 
@@ -508,10 +532,22 @@ describe('BB Report', () => {
     const data = res.body.data;
     expect(data.unclassified).toHaveLength(1);
     expect(data.unclassified[0]).toMatchObject({ hblNo: A.hbl['noTos'], direction: 'OUTBOUND' });
+    const forms = JSON.stringify([data.appex97, data.appex98, data.appex99, data.unclassified]);
+    expect(forms).not.toContain(A.hbl['unissued']);
     const everyHbl = JSON.stringify(data);
-    expect(everyHbl).not.toContain(A.hbl['unissued']);
     expect(everyHbl).not.toContain(A.hbl['november']);
     expect(everyHbl).not.toContain(A.hbl['earlier']);
+  });
+
+  it('names an outbound bill advised in the period but not issued yet (owner, 2026-12-09)', async () => {
+    const oct = (await api(A.viewToken, A.slug)(OCTOBER)).body.data;
+    // No ETD on its advise or booking: placed by the draft's Laden on Board date, as an issued bill would be.
+    expect(oct.notIssued).toEqual([{ bookingNos: [A.bk['unissued']], hblNo: A.hbl['unissued'], etd: '2026-10-24' }]);
+    // Advised with a November ETD, no draft yet: November's list, not October's.
+    const nov = (await api(A.viewToken, A.slug)('?from=2026-11-01&to=2026-11-30')).body.data;
+    expect(nov.notIssued).toEqual([{ bookingNos: [A.bk['advisedOnly']], hblNo: A.hbl['advisedOnly'], etd: '2026-11-04' }]);
+    // Workspace B issued its one bill: nothing to name.
+    expect((await api(B.viewToken, B.slug)(OCTOBER)).body.data.notIssued).toEqual([]);
   });
 
   it("never shows another workspace's shipments (§7A rule 4)", async () => {
