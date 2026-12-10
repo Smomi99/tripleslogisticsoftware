@@ -421,7 +421,8 @@ describe('Month-wise Shipment', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-disposition']).toContain('month-wise-shipment-2026-11.xlsx');
     const book = new ExcelJS.Workbook();
-    await book.xlsx.load(res.body as Buffer);
+    const bytes = res.body as Buffer;
+    await book.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     const sheet = book.getWorksheet('Month-wise Shipment')!;
     const bookingNos: string[] = [];
     sheet.eachRow((row) => {

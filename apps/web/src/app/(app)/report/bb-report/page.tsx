@@ -530,6 +530,27 @@ export default function BbReportPage() {
         </div>
       )}
 
+      {report !== null && report.notIssued.length > 0 && (
+        <div role="status" className="flex gap-3 rounded-card border border-signal/30 bg-signal/5 px-4 py-3 text-body text-hull">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-signal" />
+          <div className="min-w-0">
+            <p className="font-medium text-signal-ink">
+              {report.notIssued.length === 1
+                ? '1 outbound bill was advised in this period but is not issued yet, so it is on no form.'
+                : `${report.notIssued.length} outbound bills were advised in this period but are not issued yet, so they are on no form.`}{' '}
+              Issue {report.notIssued.length === 1 ? 'it' : 'them'} on BL Print, then reload.
+            </p>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-cell tabular-nums">
+              {report.notIssued.map((n) => (
+                <li key={n.hblNo}>
+                  {n.bookingNos.join(', ')} · {n.hblNo} · ETD {day(n.etd === '' ? null : n.etd)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {report !== null && (
         <div className={cn('flex flex-col gap-4', pending && 'opacity-60')}>
           <div className="flex flex-wrap gap-x-6 gap-y-1 rounded-card border border-line bg-surface px-4 py-3 text-body shadow-manifest">
@@ -569,7 +590,7 @@ export default function BbReportPage() {
               </li>
               <li>
                 Outbound: one line per house bill issued on BL Print and not cancelled, its HBL dated by its Laden on Board
-                date. Inbound: one line per booking once its Shipment Advise is sent, without waiting for the arrival.
+                date. A bill advised in the period but not issued yet is on no form, and is named above until it is. Inbound: one line per booking once its Shipment Advise is sent, without waiting for the arrival.
                 Its HBL No is the Agent HBL no on the sent advise (the IGM Update HBL when that is blank), its MBL No is
                 the advise&apos;s, and both are dated with the advise&apos;s ETD.
               </li>
