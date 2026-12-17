@@ -936,3 +936,26 @@ a device its push service no longer knows is retired. Signing out stops push on 
 `app_claim_push_batch` claims with SKIP LOCKED, like mail. A new kind is a line in
 `NOTIFICATION_KINDS` and the code that makes it.
 
+---
+
+## 16. THE DASHBOARD TOUR (owner request, 2026-12-17)
+
+**A one-minute tour of the Overview** so a new user finds their way. The first time someone on
+the staff reaches the Overview in a browser, a welcome card offers it (**Start the tour** /
+**Not now**). Each step dims the page and lights up one part, with a card beside it saying what it
+is for; on a phone the card is a bottom sheet, like every dialog. Back, Next, the arrow keys, and ✕
+or Escape to close. The account menu's **Take the tour** opens it again from any screen (it goes
+to the Overview first). Closing early says where to find it again.
+
+- **Steps** (`components/tour/tour-steps.ts`), in order: the sidebar (on a phone, the menu
+  button), the period filter, the headline figures, the charts (the first card lit), the module
+  cards, the Assistant (**Ask**, or **My day** without an AI key), the bell, the account menu.
+- **Each step lights up what carries its `data-tour` name, and a step whose target is not on the
+  screen is skipped.** That is how the tour follows §7: what a person may not open is never drawn,
+  so it is never toured. A new step is a line in `DASHBOARD_TOUR` and a `data-tour` on its target.
+- **Seen is remembered in the browser**, per workspace and person
+  (`ff.tour.dashboard.<workspace>.<user id>`), written when the tour first opens: no table or
+  column holds it, so it shows once more on a new device. Staff only: agents and customers have no
+  tour, like the bell.
+- The tour only points and explains. The page under it cannot be clicked, and nothing is saved.
+  It waits for the Overview's figures (`useTourReady`) so it has them to point at.

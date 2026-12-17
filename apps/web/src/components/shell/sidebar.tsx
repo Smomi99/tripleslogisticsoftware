@@ -54,6 +54,7 @@ export function Sidebar() {
     <div className="hidden shrink-0 py-3 pl-3 lg:flex">
       <nav
         aria-label="Main"
+        data-tour="sidebar"
         className={cn(
           'relative isolate flex flex-col overflow-hidden rounded-[20px] text-white/85 shadow-raised',
           'bg-linear-to-b from-hull via-hull to-night',

@@ -8,6 +8,7 @@ import { MODULE_THEME } from '@/components/shell/module-theme';
 import { moduleForPath, viewPermissionsForPath } from '@/components/shell/nav-config';
 import { MobileNav, Sidebar } from '@/components/shell/sidebar';
 import { TopBar } from '@/components/shell/top-bar';
+import { TourProvider } from '@/components/tour/tour';
 import { useSession } from '@/lib/session';
 
 /*
@@ -83,32 +84,34 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const permitted = required.every((p) => can(p));
 
   return (
-    <div className="flex h-dvh overflow-hidden" data-module={moduleSlug}>
-      <Sidebar />
-      <MobileNav open={menuOpen} onOpenChange={setMenuOpen} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onOpenMenu={() => setMenuOpen(true)} />
-        <main className="flex-1 overflow-auto p-3 pb-6 sm:p-5">
-          {permitted ? (
-            children
-          ) : (
-            <div className="flex flex-col items-start gap-2">
-              <h1 className="text-page-title text-hull">Not available</h1>
-              <p className="max-w-md text-body text-steel">
-                You do not have permission to open this screen. If you think you should, ask
-                whoever manages your access.
-              </p>
-            </div>
-          )}
-        </main>
+    <TourProvider>
+      <div className="flex h-dvh overflow-hidden" data-module={moduleSlug}>
+        <Sidebar />
+        <MobileNav open={menuOpen} onOpenChange={setMenuOpen} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <TopBar onOpenMenu={() => setMenuOpen(true)} />
+          <main className="flex-1 overflow-auto p-3 pb-6 sm:p-5">
+            {permitted ? (
+              children
+            ) : (
+              <div className="flex flex-col items-start gap-2">
+                <h1 className="text-page-title text-hull">Not available</h1>
+                <p className="max-w-md text-body text-steel">
+                  You do not have permission to open this screen. If you think you should, ask
+                  whoever manages your access.
+                </p>
+              </div>
+            )}
+          </main>
+        </div>
+        {/* Toasts take the same radius, border and shadow as every other surface. */}
+        <Toaster
+          position="bottom-right"
+          toastOptions={{
+            className: 'rounded-card border border-line bg-surface text-hull shadow-raised text-body',
+          }}
+        />
       </div>
-      {/* Toasts take the same radius, border and shadow as every other surface. */}
-      <Toaster
-        position="bottom-right"
-        toastOptions={{
-          className: 'rounded-card border border-line bg-surface text-hull shadow-raised text-body',
-        }}
-      />
-    </div>
+    </TourProvider>
   );
 }
