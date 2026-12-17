@@ -81,14 +81,19 @@ export const DASHBOARD_TOUR: readonly TourStep[] = [
   {
     target: 'account',
     title: 'Your account',
-    body: 'Your role and Sign out are here, and Take the tour, to see this tour again whenever you like. Inside a module, the same menu gives that module’s tour.',
+    body: 'Your name and role, and Sign out.',
+  },
+  {
+    target: 'tour-button',
+    title: 'A tour any time',
+    body: 'Press Tour whenever you need a hand. Here it shows this tour again; inside a module, it shows that module’s screens and how they fit together.',
   },
 ];
 
 /**
  * How a list screen works. Every list screen is built the same way (§8), so
  * this is shown once, in the first module tour a person takes, and again only
- * when they ask for a tour from the account menu. Each step is skipped on a
+ * when they ask for a tour with the Tour button. Each step is skipped on a
  * screen without that part (a report has no Add, a form has no list).
  */
 export const LIST_STEPS: readonly TourStep[] = [

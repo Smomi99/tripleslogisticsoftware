@@ -41,8 +41,8 @@ import {
  * the module is for, where it sits in a shipment's journey, its screens in the
  * order the work goes, and — in the first module tour a person takes — how a
  * list screen works. Each is offered once, the first time someone on the staff
- * reaches that place in a browser, and the account menu opens the tour of
- * wherever they are.
+ * reaches that place in a browser, and the top bar's Tour button opens the
+ * tour of wherever they are.
  *
  * Each step dims the page and lights up one part of it, with a card beside it
  * saying what it is for. On a phone the card is a sheet along the bottom, like
@@ -65,7 +65,7 @@ interface Tour {
 
 type Phase =
   | { kind: 'closed' }
-  /** The opening card. `offered`: it came by itself, rather than from the account menu. */
+  /** The opening card. `offered`: it came by itself, rather than from the Tour button. */
   | { kind: 'welcome'; tour: Tour; offered: boolean }
   | { kind: 'step'; tour: Tour; target: string };
 
@@ -74,7 +74,7 @@ type OpenPhase = Exclude<Phase, { kind: 'closed' }>;
 interface TourContextValue {
   /** Opens the tour of wherever the person is: this module's, or the Overview's. */
   start: () => void;
-  /** What start opens, said for the account menu. */
+  /** What start opens, said for the Tour button. */
   label: string;
   /** The Overview says when its figures are drawn, so there is something to point at. */
   setReady: (ready: boolean) => void;
@@ -97,7 +97,7 @@ export function useTourReady(ready: boolean): void {
   }, [tour, ready]);
 }
 
-const AGAIN = 'You can take the tour any time from your account menu.';
+const AGAIN = 'You can take the tour any time with the Tour button at the top.';
 /** A module's tour is offered once its screen has had a moment to draw. */
 const SETTLE_MS = 800;
 
@@ -114,7 +114,7 @@ function markSeen(key: string): void {
   try {
     window.localStorage.setItem(key, new Date().toISOString());
   } catch {
-    // Nothing to remember it in; the account menu still opens it.
+    // Nothing to remember it in; the Tour button still opens it.
   }
 }
 
@@ -177,7 +177,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [ready, setReady] = useState(false);
-  /** A tour asked for from the account menu, by key, waiting for its screen. */
+  /** A tour asked for with the Tour button, by key, waiting for its screen. */
   const [requested, setRequested] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
 
@@ -205,7 +205,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
     if (!staff || owner === null || !onOverview || !ready || phase.kind !== 'closed') return;
     const key = `ff.tour.dashboard.${owner}`;
     if (requested === 'dashboard') {
-      // Asked for from the account menu: straight to the first step.
+      // Asked for with the Tour button: straight to the first step.
       setRequested(null);
       markSeen(key);
       const first = stepsOnScreen(DASHBOARD.steps)[0];

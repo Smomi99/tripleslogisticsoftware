@@ -944,16 +944,18 @@ a device its push service no longer knows is retired. Signing out stops push on 
 **A one-minute tour of the Overview, and one of each module**, so a new user finds their way. Each
 step dims the page and lights up one part, with a card beside it saying what it is for; on a phone
 the card is a bottom sheet, like every dialog. Back, Next, the arrow keys, and ✕ or Escape to
-close. Closing early says where to find it again. Code: `components/tour/`.
+close. Closing early says where to find it again (the Tour button). Code: `components/tour/`.
 
 - **When:** each tour is offered once, the first time someone on the staff reaches its place in a
   browser — the Overview once its figures are drawn, a module on the first of its screens they
-  open (**New to Sales & Marketing?** with **Start the tour** / **Not now**). The account menu's
-  item opens the tour of wherever the person is: **Tour of Sales & Marketing** inside a module,
-  **Take the tour** elsewhere (it goes to the Overview first).
+  open (**New to Sales & Marketing?** with **Start the tour** / **Not now**). The **Tour** button
+  in the top bar, beside Ask and the bell, opens the tour of wherever the person is: that module's
+  inside a module, the Overview's elsewhere (it goes to the Overview first). It is the one place a
+  tour is asked for; the account menu has no tour item.
 - **The dashboard tour** (`DASHBOARD_TOUR`): the sidebar (on a phone, the menu button), the period
   filter, the headline figures, the charts (the first card lit), the module cards, the Assistant
-  (**Ask**, or **My day** without an AI key), the bell, the account menu.
+  (**Ask**, or **My day** without an AI key), the bell, the account menu, and last the **Tour**
+  button itself.
 - **A module tour** (`module-tours.ts`): its welcome card says what the module is for and, for the
   six a shipment goes through, draws the journey (Purchase → Sales → Customer Service → Operation →
   Documentation → Accounts) with this one lit. Then the module in the sidebar, lit, with a card
@@ -961,8 +963,8 @@ close. Closing early says where to find it again. Code: `components/tour/`.
   description, shortened; nothing invented. Then the module's own buttons where they are on screen
   (**Fill from message** on Purchase's rate screens and Live Inquiry).
 - **How a list screen works** (`LIST_STEPS`: the main buttons, the search, the table, a record's
-  buttons) is shown in the first module tour a person takes, and again in any tour asked for from
-  the account menu, never otherwise. It points at the shared parts (`PageHeader`'s action,
+  buttons) is shown in the first module tour a person takes, and again in any tour asked for with
+  the Tour button, never otherwise. It points at the shared parts (`PageHeader`'s action,
   `DataTable`, `RowActions`, the screen's search box), so every list screen has it.
 - **Each step lights up what carries its `data-tour` name, and a step whose target is not on the
   screen is skipped;** a module's screen list is built from the sidebar's own rule. That is how the
