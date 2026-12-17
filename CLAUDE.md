@@ -924,7 +924,8 @@ twice, or two API containers, tells nobody twice. No cron: the API runs it.
 
 **Instant** (`lib/notify-events.ts`, called by the route after its save commits, never able to
 fail it): the customer approves or rejects the proposed vessel on the portal (to the proposer and
-the booking's people); the customer sends a BL draft (BL Draft); an agent sends a quote (the
+the booking's people) — one alert, since deciding the POs is deciding the vessel; a partial or full
+rejection names the POs that did not go, with the customer's reasons; the customer sends a BL draft (BL Draft); an agent sends a quote (the
 inquiry's salesperson); an inquiry names someone as its salesperson (that person); a TA/DA claim is
 submitted (approvers) or approved, not approved or paid (the employee); an email fails after its
 last retry (whoever sent it).

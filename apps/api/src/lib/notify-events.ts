@@ -18,36 +18,84 @@ const BOOKING_OWNERS = {
   quotation: { select: { inquiry: { select: { salesmanId: true } } } },
 } as const;
 
+/** A PO as the vessel decision left it. */
+export interface DecidedPo {
+  poNo: string;
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejectionComments: string | null;
+}
+
+/** At most this many POs are named; the rest are counted. */
+const PO_NAMES = 5;
+/** A reason longer than this is cut, so the push stays readable. */
+const REASON_CHARS = 120;
+
+/** "PO-7781 (“goods not ready until 20 Dec”), PO-7782 and 2 more" */
+function namePos(pos: readonly DecidedPo[], withReasons: boolean): string {
+  const named = pos.slice(0, PO_NAMES).map((po) => {
+    const reason = po.rejectionComments?.trim() ?? '';
+    if (!withReasons || reason === '') return po.poNo;
+    const cut = reason.length <= REASON_CHARS ? reason : `${reason.slice(0, REASON_CHARS - 1)}…`;
+    return `${po.poNo} (“${cut}”)`;
+  });
+  const more = pos.length - named.length;
+  return more > 0 ? `${named.join(', ')} and ${more} more` : named.join(', ');
+}
+
+/**
+ * What the vessel decision says. The customer decides each PO against the
+ * proposed sailing in one press, and the sailing stands if any PO is approved
+ * (lib/shipment-approval.ts) — so approving POs and approving the vessel are
+ * one decision, told once. What the reader acts on is a PO that did not go:
+ * a partial or full rejection names those POs and the customer's reasons.
+ */
+export function vesselDecisionWording(
+  bookingCode: string,
+  customerName: string,
+  pos: readonly DecidedPo[],
+): { title: string; body: string } {
+  const approved = pos.filter((po) => po.approvalStatus === 'APPROVED').length;
+  const rejected = pos.filter((po) => po.approvalStatus === 'REJECTED');
+  const pending = pos.filter((po) => po.approvalStatus === 'PENDING');
+  const lines = [`${customerName}.`];
+  if (rejected.length > 0) lines.push(`Rejected: ${namePos(rejected, true)}.`);
+  if (pending.length > 0 && approved > 0) lines.push(`Not decided yet: ${namePos(pending, false)}.`);
+
+  if (approved === 0) return { title: `Customer rejected the vessel: ${bookingCode}`, body: lines.join(' ') };
+  if (approved === pos.length) {
+    return {
+      title: `Customer approved the vessel: ${bookingCode}`,
+      body: pos.length > 1 ? `${customerName}. All ${pos.length} POs approved.` : `${customerName}.`,
+    };
+  }
+  return { title: `Customer approved ${approved} of ${pos.length} POs: ${bookingCode}`, body: lines.join(' ') };
+}
+
 /**
  * The customer approved or rejected the proposed sailing on the portal. Told
  * to whoever proposed it and the booking's own people.
  */
-export function notifyVesselDecided(
-  tenantId: bigint,
-  shipmentId: bigint,
-  result: { approved: number; total: number; shipmentStatus: 'APPROVED_FOR_SHIPMENT' | 'REJECTED' },
-): Promise<void> {
+export function notifyVesselDecided(tenantId: bigint, shipmentId: bigint): Promise<void> {
   return notifyAbout(tenantId, async (db) => {
     const shipment = await db.shipment.findFirst({
       where: { id: shipmentId },
       select: {
         ...BOOKING_OWNERS,
         schedules: { where: { deletedAt: null }, orderBy: { id: 'desc' }, take: 1, select: { id: true, proposedBy: true } },
+        // Every live PO, as the decision counted them.
+        pos: {
+          where: { deletedAt: null },
+          orderBy: { id: 'asc' },
+          select: { poNo: true, approvalStatus: true, rejectionComments: true },
+        },
       },
     });
     if (shipment === null) return null;
-    const approved = result.shipmentStatus === 'APPROVED_FOR_SHIPMENT';
     const schedule = shipment.schedules[0];
     return {
       draft: {
         kind: 'VESSEL_DECIDED',
-        title: approved
-          ? `Customer approved the vessel: ${shipment.code}`
-          : `Customer rejected the vessel: ${shipment.code}`,
-        body:
-          result.total > 1
-            ? `${shipment.customer.name}. ${result.approved} of ${result.total} POs approved.`
-            : `${shipment.customer.name}.`,
+        ...vesselDecisionWording(shipment.code, shipment.customer.name, shipment.pos),
         url: `/cs/shipment-booking/${shipment.id.toString()}`,
         dedupeKey: `VESSEL_DECIDED:${schedule?.id.toString() ?? shipment.id.toString()}`,
       },

@@ -517,7 +517,7 @@ customerPortalRouter.post(
       }),
     );
     await mailShipmentDecision(auth.tenantId, shipmentId, auth.userId, mail);
-    await notifyVesselDecided(auth.tenantId, shipmentId, result);
+    await notifyVesselDecided(auth.tenantId, shipmentId);
 
     const payload: ApiSuccess<ApprovalResult> = { success: true, data: result };
     res.json(payload);
