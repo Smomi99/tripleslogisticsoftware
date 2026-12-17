@@ -59,6 +59,7 @@ import { excludeInactive, inactiveMasters } from '../lib/master-visibility';
 import { nextInquiryNo, seriesYearOf } from '../lib/inquiry-no';
 import { ratePriceHistory } from '../lib/rate-price-history';
 import { canSeeBuyPrice, visibleLine } from '../lib/rate-visibility';
+import { notifyInquiryAssigned } from '../lib/notify-events';
 import { progressLeadForInquiry } from '../lib/sales-lead-progress';
 import { parseId, parseRefId } from '../lib/request';
 import { type TenantDb, withTenant } from '../lib/tenant-client';
@@ -889,6 +890,7 @@ inquiryRouter.post('/inquiries', requirePermission(`${FEATURE}.CREATE`), async (
 
   const dto = toDto(created.row, startOfToday());
   await notifyAfterSave(auth, dto, created.plan);
+  await notifyInquiryAssigned(auth.tenantId, auth.userId, dto, null);
 
   const payload: ApiSuccess<InquiryDto> = { success: true, data: dto };
   res.status(201).json(payload);
@@ -1755,6 +1757,7 @@ async function findScopedInquiry(db: TenantDb, auth: AuthContext, id: bigint) {
       polId: true,
       podId: true,
       validTo: true,
+      salesmanId: true,
     },
   });
   if (inquiry === null) throw HttpError.notFound('Inquiry not found.');
@@ -1778,11 +1781,12 @@ inquiryRouter.patch('/inquiries/:id', requirePermission(`${FEATURE}.EDIT`), asyn
         `${existing.code} is marked WON and can no longer be edited. Set it back to QUOTED first if this is wrong.`,
       );
     }
-    return updateInquiry(db, auth, id, input);
+    return { ...(await updateInquiry(db, auth, id, input)), before: existing.salesmanId };
   });
 
   const dto = toDto(updated.row, startOfToday());
   await notifyAfterSave(auth, dto, updated.plan);
+  await notifyInquiryAssigned(auth.tenantId, auth.userId, dto, updated.before?.toString() ?? null);
 
   const payload: ApiSuccess<InquiryDto> = { success: true, data: dto };
   res.json(payload);

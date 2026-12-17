@@ -225,8 +225,9 @@ describe('model tier registry', () => {
     // + vgm and egm_document (§2)
     // + copy_document (§3)
     // + customer_group and customer_group_member (owner, 2026-11-01)
-    // + business_profile (owner, 2026-11-17).
-    expect(known.length).toBe(125);
+    // + business_profile (owner, 2026-11-17)
+    // + notification, push_subscription, notification_preference (owner, 2026-12-17).
+    expect(known.length).toBe(128);
   });
 
   it('applies the caller row level security to every view', async () => {

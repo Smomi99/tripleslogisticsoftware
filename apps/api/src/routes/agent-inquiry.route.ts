@@ -29,6 +29,7 @@ import { recordAudit } from '../lib/audit';
 import { CODE_RETRY_LIMIT, isUniqueViolation, nextCode } from '../lib/codes';
 import { isoCurrency } from '../lib/currency-label';
 import { HttpError } from '../lib/http-error';
+import { notifyAgentQuote } from '../lib/notify-events';
 import { notifyQuoteSubmitted } from '../lib/quote-notify';
 import { parseId } from '../lib/request';
 import { Prisma } from '../generated/prisma/client';
@@ -624,6 +625,8 @@ agentInquiryRouter.post('/:id/quote', requirePermission('AGENT.INQUIRY.QUOTE'), 
     inquiryId,
     inquiryCode: created.inquiryCode,
   });
+  // The bell and a push for the inquiry's salesperson (owner, 2026-12-17).
+  await notifyAgentQuote(auth.tenantId, created.quote.id, inquiryId);
 
   const payload: ApiSuccess<AgentQuoteDto> = { success: true, data: quoteToDto(created.quote) };
   res.status(201).json(payload);

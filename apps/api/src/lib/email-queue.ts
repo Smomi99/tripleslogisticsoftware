@@ -10,6 +10,7 @@ import {
   type SignatureLogo,
 } from './mail-signature';
 import { parseAddressList, sendMail } from './mailer';
+import { notifyEmailFailed } from './notify-events';
 import { Prisma } from '../generated/prisma/client';
 import { prisma } from './prisma';
 import { openFile } from './storage';
@@ -411,6 +412,8 @@ async function deliver(row: ClaimedRow): Promise<'sent' | 'retry' | 'failed'> {
       },
     }),
   );
+  // The person who sent it hears that it did not go (owner, 2026-12-17).
+  if (exhausted) await notifyEmailFailed(row.tenant_id, row.id);
   return exhausted ? 'failed' : 'retry';
 }
 

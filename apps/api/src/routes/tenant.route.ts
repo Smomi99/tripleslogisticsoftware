@@ -61,6 +61,7 @@ import { preAlertRouter } from './pre-alert.route';
 import { tariffRouter } from './tariff.route';
 import { salesLeadRouter } from './sales-lead.route';
 import { portRouter } from './port.route';
+import { notificationRouter } from './notification.route';
 import { notificationSettingRouter } from './notification-setting.route';
 import { businessProfileRouter } from './business-profile.route';
 import { overviewRouter } from './overview.route';
@@ -198,6 +199,9 @@ tenantRouter.use('/overview', overviewRouter);
 
 // The Assistant: a question becomes a search on one list; it reads no rows.
 tenantRouter.use('/assistant', assistantRouter);
+
+// The bell and push (owner, 2026-12-17): each person's own notifications.
+tenantRouter.use('/notifications', notificationRouter);
 
 interface TenantContextPayload {
   id: string;

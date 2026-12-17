@@ -13,6 +13,7 @@ import {
 } from 'react';
 
 import { ApiError, apiRequest, apiRequestWithMeta, type ApiResult } from './api-client';
+import { unsubscribeThisDevice } from './push-client';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -268,6 +269,21 @@ export function SessionProvider({
   );
 
   const signOut = useCallback(async () => {
+    // A shared computer stops getting this person's pushes when they leave it.
+    // Best effort: signing out never waits on it to fail.
+    try {
+      const endpoint = await unsubscribeThisDevice();
+      if (endpoint !== null && accessToken.current !== null) {
+        await apiRequest('/api/tenant/notifications/push/unsubscribe', {
+          method: 'POST',
+          tenantSlug,
+          accessToken: accessToken.current,
+          body: { endpoint },
+        });
+      }
+    } catch {
+      // The API retires a dead subscription on its next push anyway.
+    }
     try {
       await apiRequest('/api/tenant/auth/logout', { method: 'POST', tenantSlug });
     } finally {

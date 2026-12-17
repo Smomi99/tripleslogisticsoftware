@@ -146,6 +146,16 @@ const envSchema = z.object({
   AI_MODEL: optional(z.string().min(1)),
   AI_FALLBACK_MODEL: optional(z.string().min(1)),
   AI_DATA_COLLECTION: optional(z.enum(['deny', 'allow'])),
+
+  /**
+   * Push notifications (owner request, 2026-12-17). Nothing is pushed unless
+   * both VAPID keys are set — the bell works either way. Make a pair with
+   * `npx web-push generate-vapid-keys`. VAPID_SUBJECT is how a push service
+   * reaches whoever runs the server: a mailto: or https: address.
+   */
+  VAPID_PUBLIC_KEY: optional(z.string().min(1)),
+  VAPID_PRIVATE_KEY: optional(z.string().min(1)),
+  VAPID_SUBJECT: optional(z.string().regex(/^(mailto:|https:\/\/)/, 'Use a mailto: or https:// address.')),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -370,3 +380,30 @@ export function resolveS3Config(source: S3Env = env): S3Config {
 /** Null when the driver is not `s3`. */
 export const S3_CONFIG: S3Config | null =
   env.STORAGE_DRIVER === 's3' ? resolveS3Config() : null;
+
+export interface PushConfig {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+}
+
+export interface PushEnv {
+  VAPID_PUBLIC_KEY?: string | undefined;
+  VAPID_PRIVATE_KEY?: string | undefined;
+  VAPID_SUBJECT?: string | undefined;
+  APP_URL?: string | undefined;
+}
+
+/**
+ * Null when push is not set up — the normal state on a developer machine. The
+ * bell still fills; nothing leaves the building. The subject falls back to the
+ * app's own address, which push services accept.
+ */
+export function resolvePushConfig(source: PushEnv): PushConfig | null {
+  if (source.VAPID_PUBLIC_KEY === undefined || source.VAPID_PRIVATE_KEY === undefined) return null;
+  const subject = source.VAPID_SUBJECT ?? (source.APP_URL?.startsWith('https://') === true ? source.APP_URL : null);
+  if (subject === null) return null;
+  return { publicKey: source.VAPID_PUBLIC_KEY, privateKey: source.VAPID_PRIVATE_KEY, subject };
+}
+
+export const PUSH_CONFIG: PushConfig | null = resolvePushConfig(env);
