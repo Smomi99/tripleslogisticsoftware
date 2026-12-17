@@ -1,7 +1,7 @@
 'use client';
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ChevronDown, Menu, Search } from 'lucide-react';
+import { ChevronDown, Compass, Menu, Search } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { AssistantButton } from '@/components/ai/assistant';
@@ -91,6 +91,24 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
       </nav>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+        {/* The tour of wherever the person is: this module's, or the Overview's. */}
+        {tour !== null && user?.isExternal !== true && (
+          <button
+            type="button"
+            onClick={tour.start}
+            aria-label={tour.label}
+            title={tour.label}
+            data-tour="tour-button"
+            className={cn(
+              'flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-body font-medium text-harbour sm:px-3',
+              'transition-colors duration-[120ms] hover:bg-row-hover',
+              'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-harbour',
+            )}
+          >
+            <Compass aria-hidden="true" className="size-4" />
+            <span className="hidden sm:inline">Tour</span>
+          </button>
+        )}
         <AssistantButton />
         <NotificationBell />
 
@@ -153,17 +171,6 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                   {tenantSlug}
                 </span>
               </p>
-              {tour !== null && user?.isExternal !== true && (
-                <DropdownMenu.Item
-                  onSelect={tour.start}
-                  className={cn(
-                    'cursor-pointer rounded-manifest px-3 py-2 text-body text-hull outline-none',
-                    'data-[highlighted]:bg-row-hover',
-                  )}
-                >
-                  {tour.label}
-                </DropdownMenu.Item>
-              )}
               <DropdownMenu.Item
                 onSelect={() => void signOut()}
                 className={cn(
