@@ -161,7 +161,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                     'data-[highlighted]:bg-row-hover',
                   )}
                 >
-                  Take the tour
+                  {tour.label}
                 </DropdownMenu.Item>
               )}
               <DropdownMenu.Item

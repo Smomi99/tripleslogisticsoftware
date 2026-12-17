@@ -235,7 +235,7 @@ export function DataTable<T extends RowData>({
 
   if (isPhone) {
     return (
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-3" data-tour="list-table">
         {sortableColumns.length > 0 && (
           <div className="flex items-center gap-2">
             <label htmlFor={sortSelectId} className="label-field shrink-0 text-steel">
@@ -337,7 +337,7 @@ export function DataTable<T extends RowData>({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" data-tour="list-table">
       <div
         {...scroller.props}
         className={cn(

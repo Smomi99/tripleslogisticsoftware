@@ -1,7 +1,8 @@
 'use client';
 
+import type { Module } from '@ff/shared';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Compass, X } from 'lucide-react';
+import { ArrowRight, Compass, X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   createContext,
@@ -16,35 +17,65 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 
+import { MODULE_THEME } from '@/components/shell/module-theme';
+import { buildNav, MODULE_LABEL, moduleForPath, type NavItem } from '@/components/shell/nav-config';
 import { Button } from '@/components/ui/button';
 import { useSession } from '@/lib/session';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { cn } from '@/lib/utils';
 
-import { DASHBOARD_TOUR, TOUR_WELCOME, type TourSide, type TourStep } from './tour-steps';
+import { JOURNEY, JOURNEY_LABEL, MODULE_TOURS, type ModuleTour } from './module-tours';
+import {
+  DASHBOARD_TOUR,
+  LIST_STEPS,
+  LIST_TARGETS,
+  TOUR_WELCOME,
+  type TourSide,
+  type TourStep,
+} from './tour-steps';
 
 /*
- * The dashboard tour (owner, 2026-12-17; CLAUDE.md §16).
+ * The tours (owner, 2026-12-17; CLAUDE.md §16).
  *
- * The first time someone on the staff reaches the Overview in a browser, a
- * welcome card offers a one-minute tour. Each step dims the page and lights
- * up one part of it, with a card beside it saying what it is for. On a phone
- * the card is a sheet along the bottom, like every dialog there.
+ * The dashboard tour walks the Overview. Each module has its own tour: what
+ * the module is for, where it sits in a shipment's journey, its screens in the
+ * order the work goes, and — in the first module tour a person takes — how a
+ * list screen works. Each is offered once, the first time someone on the staff
+ * reaches that place in a browser, and the account menu opens the tour of
+ * wherever they are.
+ *
+ * Each step dims the page and lights up one part of it, with a card beside it
+ * saying what it is for. On a phone the card is a sheet along the bottom, like
+ * every dialog there.
  *
  * "Seen" is remembered in the browser, per workspace and person, the way the
- * table density is: no table holds it. It is written when the tour first
- * opens, so a reload half-way through does not start it again. The account
- * menu's Take the tour opens it again, from anywhere.
+ * table density is: no table holds it. It is written when a tour is first
+ * offered, so a reload half-way through does not offer it again.
  *
- * The tour points and explains; it never clicks, saves or changes anything.
- * The page under it cannot be clicked while it is open.
+ * A tour points and explains; it never clicks, saves or changes anything. The
+ * page under it cannot be clicked while it is open.
  */
 
-type Phase = { kind: 'closed' } | { kind: 'welcome' } | { kind: 'step'; target: string };
+interface Tour {
+  /** "dashboard", or the module's slug: what the browser remembers it by. */
+  key: string;
+  module: Module | null;
+  steps: readonly TourStep[];
+}
+
+type Phase =
+  | { kind: 'closed' }
+  /** The opening card. `offered`: it came by itself, rather than from the account menu. */
+  | { kind: 'welcome'; tour: Tour; offered: boolean }
+  | { kind: 'step'; tour: Tour; target: string };
+
+type OpenPhase = Exclude<Phase, { kind: 'closed' }>;
 
 interface TourContextValue {
-  /** Opens the tour at its first step, going to the Overview first if need be. */
+  /** Opens the tour of wherever the person is: this module's, or the Overview's. */
   start: () => void;
+  /** What start opens, said for the account menu. */
+  label: string;
   /** The Overview says when its figures are drawn, so there is something to point at. */
   setReady: (ready: boolean) => void;
 }
@@ -67,6 +98,8 @@ export function useTourReady(ready: boolean): void {
 }
 
 const AGAIN = 'You can take the tour any time from your account menu.';
+/** A module's tour is offered once its screen has had a moment to draw. */
+const SETTLE_MS = 800;
 
 function hasSeen(key: string): boolean {
   try {
@@ -85,62 +118,246 @@ function markSeen(key: string): void {
   }
 }
 
+/** The menu screens of a module this person may open — the sidebar's own rule. */
+function screensOf(module: Module, can: (permission: string) => boolean): NavItem[] {
+  const group = buildNav().find((g) => g.module === module);
+  return group === undefined
+    ? []
+    : group.items.filter((i) => i.href !== null && i.viewPermissions.every((p) => can(p)));
+}
+
+const DASHBOARD: Tour = { key: 'dashboard', module: null, steps: DASHBOARD_TOUR };
+
+function moduleTour(module: Module, content: ModuleTour, withLists: boolean): Tour {
+  const label = MODULE_LABEL[module];
+  const slug = MODULE_THEME[module].slug;
+  // Said only of what is numbered: Accounts numbers its billing, not its books.
+  const order = content.groups.every((g) => g.flow === true)
+    ? 'In the order the work goes. '
+    : content.groups.some((g) => g.flow === true)
+      ? 'The numbered ones go in the order the work does. '
+      : '';
+  const lead = `${order}You only see the screens your role opens.`;
+  const list = <ScreenList module={module} content={content} />;
+  return {
+    key: slug,
+    module,
+    steps: [
+      {
+        target: `nav-${slug}`,
+        title: `What is in ${label}`,
+        body: (
+          <>
+            <p>{lead}</p>
+            {list}
+          </>
+        ),
+        sides: ['right'],
+        wide: true,
+      },
+      {
+        target: 'menu',
+        title: `What is in ${label}`,
+        body: (
+          <>
+            <p>The screens are in the menu, behind this button. {lead}</p>
+            {list}
+          </>
+        ),
+        wide: true,
+      },
+      ...(content.extras ?? []),
+      ...(withLists ? LIST_STEPS : []),
+    ],
+  };
+}
+
 export function TourProvider({ children }: { children: ReactNode }) {
-  const { user, tenantSlug } = useSession();
+  const { user, tenantSlug, can } = useSession();
   const pathname = usePathname();
   const router = useRouter();
   const [ready, setReady] = useState(false);
-  const [requested, setRequested] = useState(false);
+  /** A tour asked for from the account menu, by key, waiting for its screen. */
+  const [requested, setRequested] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
 
   // Agents and customers have no Overview figures and their own short menu.
   const staff = user !== null && !user.isExternal;
-  const seenKey = user === null ? null : `ff.tour.dashboard.${tenantSlug}.${user.id}`;
+  const owner = user === null ? null : `${tenantSlug}.${user.id}`;
   const onOverview = pathname === '/';
 
-  useEffect(() => {
-    if (!staff || seenKey === null || !onOverview || !ready || phase.kind !== 'closed') return;
-    if (requested) {
-      // Asked for from the account menu: straight to the first step.
-      setRequested(false);
-      markSeen(seenKey);
-      const first = stepsOnScreen()[0];
-      if (first !== undefined) setPhase({ kind: 'step', target: first.target });
-    } else if (!hasSeen(seenKey)) {
-      markSeen(seenKey);
-      setPhase({ kind: 'welcome' });
-    }
-  }, [staff, seenKey, onOverview, ready, requested, phase.kind]);
+  // The module this screen belongs to, when it has a tour and this person can
+  // open at least one of its screens.
+  const module = useMemo(() => {
+    const m = moduleForPath(pathname);
+    if (m === null || MODULE_TOURS[m] === undefined) return null;
+    return screensOf(m, can).length > 0 ? m : null;
+  }, [pathname, can]);
 
-  // Every step points at the Overview: leaving it (the browser's Back) ends the tour.
+  // Every tour points at the screen it opened on: leaving it (the browser's
+  // Back) ends the tour.
   useEffect(() => {
-    if (!onOverview) setPhase({ kind: 'closed' });
-  }, [onOverview]);
+    setPhase({ kind: 'closed' });
+  }, [pathname]);
+
+  // The Overview: once its figures are drawn.
+  useEffect(() => {
+    if (!staff || owner === null || !onOverview || !ready || phase.kind !== 'closed') return;
+    const key = `ff.tour.dashboard.${owner}`;
+    if (requested === 'dashboard') {
+      // Asked for from the account menu: straight to the first step.
+      setRequested(null);
+      markSeen(key);
+      const first = stepsOnScreen(DASHBOARD.steps)[0];
+      if (first !== undefined) setPhase({ kind: 'step', tour: DASHBOARD, target: first.target });
+    } else if (!hasSeen(key)) {
+      markSeen(key);
+      setPhase({ kind: 'welcome', tour: DASHBOARD, offered: true });
+    }
+  }, [staff, owner, onOverview, ready, requested, phase.kind]);
+
+  // A module's screen: its welcome card is the module's introduction, so it
+  // opens there whether offered or asked for.
+  useEffect(() => {
+    if (!staff || owner === null || module === null || phase.kind !== 'closed') return;
+    const content = MODULE_TOURS[module];
+    if (content === undefined) return;
+    const slug = MODULE_THEME[module].slug;
+    const key = `ff.tour.${slug}.${owner}`;
+    const asked = requested === slug;
+    if (!asked && hasSeen(key)) return;
+    const timer = window.setTimeout(
+      () => {
+        setRequested(null);
+        markSeen(key);
+        // How a list works: in the first module tour, and in any asked for.
+        const withLists = asked || !hasSeen(`ff.tour.lists.${owner}`);
+        setPhase({ kind: 'welcome', tour: moduleTour(module, content, withLists), offered: !asked });
+      },
+      asked ? 0 : SETTLE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [staff, owner, module, requested, phase.kind, pathname]);
 
   const start = useCallback(() => {
-    setRequested(true);
+    if (module !== null) {
+      setRequested(MODULE_THEME[module].slug);
+      return;
+    }
+    setRequested('dashboard');
     if (pathname !== '/') router.push('/');
-  }, [pathname, router]);
+  }, [module, pathname, router]);
 
   const close = useCallback((finished: boolean) => {
     setPhase({ kind: 'closed' });
     if (!finished) toast(AGAIN);
   }, []);
 
-  const value = useMemo(() => ({ start, setReady }), [start]);
+  const label = module === null ? 'Take the tour' : `Tour of ${MODULE_LABEL[module]}`;
+  const value = useMemo(() => ({ start, label, setReady }), [start, label]);
 
   return (
     <TourContext.Provider value={value}>
       {children}
-      {phase.kind !== 'closed' && (
+      {phase.kind !== 'closed' && owner !== null && (
         <TourDialog
           phase={phase}
           name={user?.name ?? user?.username ?? ''}
+          listsKey={`ff.tour.lists.${owner}`}
           onPhase={setPhase}
           onClose={close}
         />
       )}
     </TourContext.Provider>
+  );
+}
+
+/* ----------------------------------------------------------------- content */
+
+/**
+ * A module's screens, grouped as the work goes, each with what it is for.
+ * Only the screens this person may open, under the menu's own labels.
+ */
+function ScreenList({ module, content }: { module: Module; content: ModuleTour }) {
+  const { can } = useSession();
+  const screens = screensOf(module, can);
+  const labelOf = new Map(screens.map((s) => [s.href as string, s.label]));
+
+  const sections = content.groups
+    .map((group) => ({
+      heading: group.heading,
+      flow: group.flow === true,
+      rows: group.screens
+        .filter(([href]) => labelOf.has(href))
+        .map(([href, note]) => ({ href, label: labelOf.get(href) ?? href, note })),
+    }))
+    .filter((section) => section.rows.length > 0);
+
+  // A screen the tour has no words for yet is still named.
+  const described = new Set(content.groups.flatMap((g) => g.screens.map(([href]) => href)));
+  const rest = screens.filter((s) => s.href !== null && !described.has(s.href));
+  if (rest.length > 0) {
+    sections.push({
+      heading: 'Also here',
+      flow: false,
+      rows: rest.map((s) => ({ href: s.href as string, label: s.label, note: '' })),
+    });
+  }
+
+  return (
+    <div className="mt-3 flex flex-col gap-3">
+      {sections.map((section, i) => {
+        const List = section.flow ? 'ol' : 'ul';
+        return (
+          <div key={section.heading ?? i}>
+            {section.heading !== undefined && <p className="label-manifest mb-1.5">{section.heading}</p>}
+            <List className="flex flex-col gap-1.5">
+              {section.rows.map((row, n) => (
+                <li key={row.href} className="flex gap-2.5 text-cell">
+                  {section.flow ? (
+                    <span
+                      aria-hidden="true"
+                      className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-module-soft font-mono text-[11px] font-semibold text-harbour"
+                      data-numeric=""
+                    >
+                      {n + 1}
+                    </span>
+                  ) : (
+                    <span aria-hidden="true" className="mt-[7px] size-1.5 shrink-0 rounded-full bg-module" />
+                  )}
+                  <span className="min-w-0">
+                    <span className="font-medium text-hull">{row.label}</span>
+                    {row.note !== '' && <span className="text-steel"> — {row.note}</span>}
+                  </span>
+                </li>
+              ))}
+            </List>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The six modules a shipment goes through, this one lit, each in its own colour. */
+function Journey({ current }: { current: Module }) {
+  return (
+    <ol aria-label="A shipment’s journey" className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1.5">
+      {JOURNEY.map((m, i) => (
+        <li key={m} data-module={MODULE_THEME[m].slug} className="flex items-center gap-1">
+          <span
+            aria-current={m === current ? 'step' : undefined}
+            className={cn(
+              'rounded-full px-2 py-0.5 text-cell font-medium',
+              m === current ? 'bg-harbour text-white' : 'bg-module-soft text-harbour',
+            )}
+          >
+            {JOURNEY_LABEL[m]}
+          </span>
+          {i < JOURNEY.length - 1 && <ArrowRight aria-hidden="true" className="size-3 text-steel" />}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -180,7 +397,7 @@ function boxOf(r: DOMRect): Box {
 
 /** The element a step lights up, if it is on screen (a hidden sidebar has no size). */
 function targetOf(step: TourStep): HTMLElement | null {
-  for (const el of document.querySelectorAll<HTMLElement>(`[data-tour="${step.target}"]`)) {
+  for (const el of document.querySelectorAll<HTMLElement>(step.selector ?? `[data-tour="${step.target}"]`)) {
     const node = step.first === true ? el.firstElementChild : el;
     if (!(node instanceof HTMLElement)) continue;
     const r = node.getBoundingClientRect();
@@ -189,8 +406,26 @@ function targetOf(step: TourStep): HTMLElement | null {
   return null;
 }
 
-function stepsOnScreen(): TourStep[] {
-  return DASHBOARD_TOUR.filter((step) => targetOf(step) !== null);
+/** Nearly the same box: two steps pointing at one button (Fill from message is a screen's only action). */
+function sameSpot(a: DOMRect, b: DOMRect): boolean {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  if (w <= 0 || h <= 0) return false;
+  const shared = w * h;
+  return shared / (a.width * a.height + b.width * b.height - shared) >= 0.9;
+}
+
+/** The steps whose targets are on screen now, the second of any two lighting the same spot left out. */
+function stepsOnScreen(steps: readonly TourStep[]): TourStep[] {
+  const taken: DOMRect[] = [];
+  return steps.filter((step) => {
+    const el = targetOf(step);
+    if (el === null) return false;
+    const r = el.getBoundingClientRect();
+    if (taken.some((t) => sameSpot(t, r))) return false;
+    taken.push(r);
+    return true;
+  });
 }
 
 function frameOf(el: HTMLElement): Box {
@@ -259,18 +494,21 @@ function layoutFor(spot: Spot, card: Size, sides: readonly TourSide[], sheet: bo
 function TourDialog({
   phase,
   name,
+  listsKey,
   onPhase,
   onClose,
 }: {
-  phase: Exclude<Phase, { kind: 'closed' }>;
+  phase: OpenPhase;
   name: string;
+  listsKey: string;
   onPhase: (phase: Phase) => void;
   onClose: (finished: boolean) => void;
 }) {
   // The same breakpoint as ui/modal: below sm a dialog is a bottom sheet.
   const sheet = useMediaQuery('(max-width: 639.98px)');
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
-  const [steps, setSteps] = useState<TourStep[]>(stepsOnScreen);
+  const tour = phase.tour;
+  const [steps, setSteps] = useState<TourStep[]>(() => stepsOnScreen(tour.steps));
   const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null);
   const [card, setCard] = useState<Size>({ w: 0, h: 0 });
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -283,14 +521,14 @@ function TourDialog({
   // for one, appears only once it has loaded.
   const move = useCallback(
     (delta: 1 | -1) => {
-      const fresh = stepsOnScreen();
+      const fresh = stepsOnScreen(tour.steps);
       setSteps(fresh);
       const from = target === null ? -1 : fresh.findIndex((s) => s.target === target);
       const next = fresh[from + delta];
-      if (next !== undefined) onPhase({ kind: 'step', target: next.target });
+      if (next !== undefined) onPhase({ kind: 'step', tour, target: next.target });
       else if (delta === 1) onClose(true);
     },
-    [target, onPhase, onClose],
+    [tour, target, onPhase, onClose],
   );
 
   // The card's size, before it is painted, so it is placed right first time.
@@ -302,7 +540,7 @@ function TourDialog({
   });
 
   // Follow the target every frame while the step is open: the page scrolls to
-  // it, charts settle, the window is resized.
+  // it, a list finishes loading, the window is resized.
   useLayoutEffect(() => {
     if (target === null) {
       setSpot(null);
@@ -311,16 +549,16 @@ function TourDialog({
     let frame = 0;
     let last = '';
     const tick = () => {
-      const current = steps.find((s) => s.target === target) ?? DASHBOARD_TOUR.find((s) => s.target === target);
+      const current = tour.steps.find((s) => s.target === target);
       const el = current === undefined ? null : targetOf(current);
       if (el === null) {
         // Gone from the screen (the window narrowed past the sidebar): go to
         // whatever stands in its place now.
-        const fresh = stepsOnScreen();
+        const fresh = stepsOnScreen(tour.steps);
         setSteps(fresh);
         const keep = fresh[Math.min(Math.max(index, 0), fresh.length - 1)];
         if (keep === undefined) onClose(true);
-        else onPhase({ kind: 'step', target: keep.target });
+        else onPhase({ kind: 'step', tour, target: keep.target });
         return;
       }
       const next: Spot = {
@@ -337,10 +575,10 @@ function TourDialog({
     };
     tick();
     return () => window.cancelAnimationFrame(frame);
-  }, [target, steps, index, onPhase, onClose]);
+  }, [tour, target, index, onPhase, onClose]);
 
   // Bring the step's target into view, above the sheet on a phone. Only the
-  // Overview's own scroll area moves; the top bar and sidebar are always in view.
+  // page's own scroll area moves; the top bar and sidebar are always in view.
   useEffect(() => {
     if (step === undefined) return;
     const el = targetOf(step);
@@ -355,6 +593,11 @@ function TourDialog({
     main.scrollBy({ top: r.top - frame.top - offset, behavior: reduceMotion ? 'auto' : 'smooth' });
     // Only on arriving at a step; card and sheet are read as they are then.
   }, [step?.target]);
+
+  // How a list works is shown once: remembered as soon as one of its steps is.
+  useEffect(() => {
+    if (target !== null && LIST_TARGETS.has(target)) markSeen(listsKey);
+  }, [target, listsKey]);
 
   // Keep the keyboard on the card's main button as steps come and go (Back
   // disappears on the first step, the welcome's buttons on leaving it).
@@ -378,6 +621,18 @@ function TourDialog({
   const placed = phase.kind === 'welcome' || (layout !== null && card.w > 0);
   const hole = layout?.hole;
   const last = index === steps.length - 1;
+
+  const module = tour.module;
+  const ModuleIcon = module === null ? Compass : MODULE_THEME[module].icon;
+  const welcomeTitle =
+    module === null
+      ? name === ''
+        ? 'Welcome'
+        : `Welcome, ${name}`
+      : phase.kind === 'welcome' && phase.offered
+        ? `New to ${MODULE_LABEL[module]}?`
+        : MODULE_LABEL[module];
+  const content = module === null ? undefined : MODULE_TOURS[module];
 
   return (
     <Dialog.Root
@@ -417,12 +672,16 @@ function TourDialog({
           onKeyDown={onKeyDown}
           style={!sheet && layout?.card != null ? { top: layout.card.top, left: layout.card.left } : undefined}
           className={cn(
-            'fixed z-50 bg-surface shadow-raised outline-none',
+            'fixed z-50 overflow-y-auto overscroll-contain bg-surface shadow-raised outline-none',
             sheet
-              ? 'inset-x-0 bottom-0 rounded-t-[20px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 animate-sheet-up'
-              : 'rounded-card border border-line p-5 animate-dialog-in',
-            !sheet && phase.kind === 'welcome' && 'left-1/2 top-1/2 w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2',
-            !sheet && phase.kind === 'step' && 'w-[min(22rem,calc(100vw-1.5rem))]',
+              ? 'inset-x-0 bottom-0 max-h-[85dvh] rounded-t-[20px] px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 animate-sheet-up'
+              : 'max-h-[calc(100dvh-1.5rem)] rounded-card border border-line p-5 animate-dialog-in',
+            !sheet &&
+              phase.kind === 'welcome' &&
+              'left-1/2 top-1/2 w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2',
+            !sheet &&
+              phase.kind === 'step' &&
+              (step?.wide === true ? 'w-[min(27rem,calc(100vw-1.5rem))]' : 'w-[min(22rem,calc(100vw-1.5rem))]'),
             !placed && 'opacity-0',
           )}
         >
@@ -435,13 +694,16 @@ function TourDialog({
                   aria-hidden="true"
                   className="flex size-10 shrink-0 items-center justify-center rounded-card bg-linear-135 from-module to-harbour text-white shadow-manifest"
                 >
-                  <Compass className="size-5" />
+                  <ModuleIcon className="size-5" />
                 </span>
                 <div className="min-w-0">
-                  <Dialog.Title className="text-page-title text-hull">
-                    {name === '' ? 'Welcome' : `Welcome, ${name}`}
-                  </Dialog.Title>
-                  <Dialog.Description className="mt-1 text-body text-steel">{TOUR_WELCOME}</Dialog.Description>
+                  <Dialog.Title className="text-page-title text-hull">{welcomeTitle}</Dialog.Title>
+                  <Dialog.Description asChild>
+                    <div className="mt-1 text-body text-steel">
+                      <p>{content === undefined ? TOUR_WELCOME : content.intro}</p>
+                      {module !== null && JOURNEY.includes(module) && <Journey current={module} />}
+                    </div>
+                  </Dialog.Description>
                 </div>
               </div>
               {/* On a phone the main action sits lowest, nearest the thumb. */}
@@ -462,7 +724,11 @@ function TourDialog({
                 <span aria-hidden="true" className="mt-1.5 h-4 w-1 shrink-0 rounded-full bg-linear-to-b from-module to-harbour" />
                 <div className="min-w-0 flex-1">
                   <Dialog.Title className="text-section text-hull">{step.title}</Dialog.Title>
-                  <Dialog.Description className="mt-1 text-body text-steel">{step.body}</Dialog.Description>
+                  <Dialog.Description asChild>
+                    <div className="mt-1 text-body text-steel">
+                      {typeof step.body === 'string' ? <p>{step.body}</p> : step.body}
+                    </div>
+                  </Dialog.Description>
                 </div>
                 <Dialog.Close
                   aria-label="Close the tour"
@@ -496,7 +762,7 @@ function TourDialog({
               </div>
               {/* A dialog does not re-read itself when its text changes; this says the new step. */}
               <p className="sr-only" aria-live="polite">
-                {`Step ${index + 1} of ${steps.length}. ${step.title}. ${step.body}`}
+                {`Step ${index + 1} of ${steps.length}. ${step.title}. ${typeof step.body === 'string' ? step.body : ''}`}
               </p>
             </div>
           )}

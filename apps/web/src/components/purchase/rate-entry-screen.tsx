@@ -725,7 +725,7 @@ export function RateEntryScreen({
         action={
           // One message at a time: the one on screen is finished or discarded first.
           canCreate && options.aiEnabled && offer === null ? (
-            <Button variant="secondary" onClick={() => setReading(true)}>
+            <Button variant="secondary" onClick={() => setReading(true)} data-tour="fill-from-message">
               Fill from message
             </Button>
           ) : null

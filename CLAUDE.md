@@ -939,24 +939,38 @@ a device its push service no longer knows is retired. Signing out stops push on 
 
 ---
 
-## 16. THE DASHBOARD TOUR (owner request, 2026-12-17)
+## 16. THE TOURS (owner request, 2026-12-17)
 
-**A one-minute tour of the Overview** so a new user finds their way. The first time someone on
-the staff reaches the Overview in a browser, a welcome card offers it (**Start the tour** /
-**Not now**). Each step dims the page and lights up one part, with a card beside it saying what it
-is for; on a phone the card is a bottom sheet, like every dialog. Back, Next, the arrow keys, and ✕
-or Escape to close. The account menu's **Take the tour** opens it again from any screen (it goes
-to the Overview first). Closing early says where to find it again.
+**A one-minute tour of the Overview, and one of each module**, so a new user finds their way. Each
+step dims the page and lights up one part, with a card beside it saying what it is for; on a phone
+the card is a bottom sheet, like every dialog. Back, Next, the arrow keys, and ✕ or Escape to
+close. Closing early says where to find it again. Code: `components/tour/`.
 
-- **Steps** (`components/tour/tour-steps.ts`), in order: the sidebar (on a phone, the menu
-  button), the period filter, the headline figures, the charts (the first card lit), the module
-  cards, the Assistant (**Ask**, or **My day** without an AI key), the bell, the account menu.
+- **When:** each tour is offered once, the first time someone on the staff reaches its place in a
+  browser — the Overview once its figures are drawn, a module on the first of its screens they
+  open (**New to Sales & Marketing?** with **Start the tour** / **Not now**). The account menu's
+  item opens the tour of wherever the person is: **Tour of Sales & Marketing** inside a module,
+  **Take the tour** elsewhere (it goes to the Overview first).
+- **The dashboard tour** (`DASHBOARD_TOUR`): the sidebar (on a phone, the menu button), the period
+  filter, the headline figures, the charts (the first card lit), the module cards, the Assistant
+  (**Ask**, or **My day** without an AI key), the bell, the account menu.
+- **A module tour** (`module-tours.ts`): its welcome card says what the module is for and, for the
+  six a shipment goes through, draws the journey (Purchase → Sales → Customer Service → Operation →
+  Documentation → Accounts) with this one lit. Then the module in the sidebar, lit, with a card
+  listing its screens grouped as the work goes, each with what it is for — the screen's own
+  description, shortened; nothing invented. Then the module's own buttons where they are on screen
+  (**Fill from message** on Purchase's rate screens and Live Inquiry).
+- **How a list screen works** (`LIST_STEPS`: the main buttons, the search, the table, a record's
+  buttons) is shown in the first module tour a person takes, and again in any tour asked for from
+  the account menu, never otherwise. It points at the shared parts (`PageHeader`'s action,
+  `DataTable`, `RowActions`, the screen's search box), so every list screen has it.
 - **Each step lights up what carries its `data-tour` name, and a step whose target is not on the
-  screen is skipped.** That is how the tour follows §7: what a person may not open is never drawn,
-  so it is never toured. A new step is a line in `DASHBOARD_TOUR` and a `data-tour` on its target.
-- **Seen is remembered in the browser**, per workspace and person
-  (`ff.tour.dashboard.<workspace>.<user id>`), written when the tour first opens: no table or
-  column holds it, so it shows once more on a new device. Staff only: agents and customers have no
-  tour, like the bell.
-- The tour only points and explains. The page under it cannot be clicked, and nothing is saved.
-  It waits for the Overview's figures (`useTourReady`) so it has them to point at.
+  screen is skipped;** a module's screen list is built from the sidebar's own rule. That is how the
+  tours follow §7: what a person may not open is never drawn, so it is never toured. A new step is
+  a line in the steps and a `data-tour` on its target; a new menu screen is listed in its module's
+  tour by itself (under "Also here") until it is given its words.
+- **Seen is remembered in the browser**, per workspace and person (`ff.tour.<dashboard | module
+  slug | lists>.<workspace>.<user id>`), written when a tour is offered: no table or column holds
+  it, so it shows once more on a new device. Staff only: agents and customers have no tours, like
+  the bell.
+- A tour only points and explains. The page under it cannot be clicked, and nothing is saved.

@@ -1,25 +1,30 @@
+import type { ReactNode } from 'react';
+
 /*
- * The dashboard tour's steps, in order (owner, 2026-12-17; CLAUDE.md §16).
+ * The tours' steps (owner, 2026-12-17; CLAUDE.md §16).
  *
- * A step lights up whatever carries its `data-tour` name. A step whose target
- * is not on the screen is skipped, which is how the tour follows §7: a person
- * without an Overview figure has no period filter to be shown, and someone
- * without the Assistant is never told about it. Two steps can share a place
- * when only one of them is ever on screen: the sidebar on a laptop, the menu
- * button on a phone.
+ * A step lights up whatever carries its `data-tour` name (or matches its
+ * selector). A step whose target is not on the screen is skipped, which is how
+ * a tour follows §7: what a person may not open is never drawn, so it is never
+ * toured. Two steps can share a place when only one of them is ever on screen:
+ * the sidebar on a laptop, the menu button on a phone.
  */
 
 export type TourSide = 'bottom' | 'top' | 'right' | 'left';
 
 export interface TourStep {
-  /** The data-tour name it lights up. */
+  /** Its name, and the data-tour name it lights up. */
   target: string;
+  /** Lights the first visible match of this instead, for a part no shared component draws. */
+  selector?: string;
   title: string;
-  body: string;
+  body: ReactNode;
   /** Light up only the first item: for a long grid whose items look alike. */
   first?: boolean;
   /** Where the card goes beside it, in order of preference. */
   sides?: readonly TourSide[];
+  /** A wider card, for a step that lists screens. */
+  wide?: boolean;
 }
 
 export const TOUR_WELCOME =
@@ -76,6 +81,38 @@ export const DASHBOARD_TOUR: readonly TourStep[] = [
   {
     target: 'account',
     title: 'Your account',
-    body: 'Your role and Sign out are here, and Take the tour, to see this tour again whenever you like.',
+    body: 'Your role and Sign out are here, and Take the tour, to see this tour again whenever you like. Inside a module, the same menu gives that module’s tour.',
   },
 ];
+
+/**
+ * How a list screen works. Every list screen is built the same way (§8), so
+ * this is shown once, in the first module tour a person takes, and again only
+ * when they ask for a tour from the account menu. Each step is skipped on a
+ * screen without that part (a report has no Add, a form has no list).
+ */
+export const LIST_STEPS: readonly TourStep[] = [
+  {
+    target: 'page-action',
+    title: 'The main buttons',
+    body: 'What this screen is for starts here: + New inquiry, Add customer, Download Excel and the like. You only see the buttons your role lets you use.',
+  },
+  {
+    target: 'list-search',
+    selector: 'main input[type="search"]',
+    title: 'Find a record',
+    body: 'Type part of a name or a code, and the list narrows to match. The filters beside it narrow it further.',
+  },
+  {
+    target: 'list-table',
+    title: 'The list',
+    body: 'Click a column heading to sort by it. Under the list: how many records there are, Density for tighter rows, and Previous and Next to turn the page. On a phone each record is a card, with Sort by above.',
+  },
+  {
+    target: 'row-actions',
+    title: 'Each record’s buttons',
+    body: 'What you can do with one record, such as View or Edit, and More ▾ for the rest. Nothing is ever deleted: Deactivate keeps a record and its history, and Activate brings it back.',
+  },
+];
+
+export const LIST_TARGETS: ReadonlySet<string> = new Set(LIST_STEPS.map((s) => s.target));

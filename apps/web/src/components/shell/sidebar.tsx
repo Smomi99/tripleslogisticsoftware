@@ -297,7 +297,7 @@ function NavContent({
           (i) => i.href !== null && isOnRoute(pathname, i.href),
         );
         return (
-          <div key={group.module} data-module={slug} className="mb-0.5">
+          <div key={group.module} data-module={slug} data-tour={`nav-${slug}`} className="mb-0.5">
             <button
               type="button"
               onClick={() => toggleModule(group.module)}

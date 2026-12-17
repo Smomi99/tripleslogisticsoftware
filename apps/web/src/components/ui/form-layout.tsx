@@ -120,7 +120,9 @@ export function PageHeader({
         </div>
       </div>
       {action !== undefined && action !== null && action !== false && (
-        <div className="flex flex-wrap items-center gap-2 max-sm:*:flex-1">{action}</div>
+        <div className="flex flex-wrap items-center gap-2 max-sm:*:flex-1" data-tour="page-action">
+          {action}
+        </div>
       )}
     </div>
   );
