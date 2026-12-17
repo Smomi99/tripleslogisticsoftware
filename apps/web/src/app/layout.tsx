@@ -1,7 +1,8 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
 import { headers } from 'next/headers';
 
+import { ServiceWorker } from '@/components/pwa/service-worker';
 import { SessionProvider } from '@/lib/session';
 
 import './globals.css';
@@ -31,6 +32,14 @@ const plexMono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: 'Freight Forwarding ERP',
   description: 'Freight forwarding and logistics operations platform',
+  // The installed app (app/manifest.ts). On an iPhone the Home Screen copy
+  // opens full screen under this name.
+  appleWebApp: { capable: true, title: 'FF ERP', statusBarStyle: 'default' },
+};
+
+/** The installed app's title bar, in --hull (§12). */
+export const viewport: Viewport = {
+  themeColor: '#10243A',
 };
 
 export default async function RootLayout({
@@ -55,6 +64,7 @@ export default async function RootLayout({
     <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}>
       <body>
         <SessionProvider tenantSlug={tenantSlug}>{children}</SessionProvider>
+        <ServiceWorker />
       </body>
     </html>
   );

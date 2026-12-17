@@ -426,6 +426,10 @@ specified anywhere in this document**. Do not invent an answer — add to this l
 6. **AI usage per workspace** (§14). Nothing records what each workspace spends on AI, and no plan
    (§7B) says who may use it. Until decided, the only limit is §14's per-person rate limit.
 
+7. **Unpaid invoice reminders** (§15). A debit invoice has no due date and a customer no credit
+   terms, so "overdue" is not defined anywhere. Until it is, no reminder is made for an unpaid
+   invoice.
+
 Any field Claude Code proposes that is not in §5/§6 belongs here, not in the schema.
 
 ---
@@ -875,3 +879,60 @@ in the plan schema and the prompt, and its rows in `components/ai/assistant.tsx`
   English letters ("চট্টগ্রাম" is "Chattogram"), so the ordinary matching applies. A name in a Bangla
   question that comes back as a customer search but names exactly one of the staff is the
   salesperson (`salespersonFromSearch`).
+
+---
+
+## 15. THE INSTALLED APP AND NOTIFICATIONS (owner request, 2026-12-17)
+
+**The ERP installs as an app** (a Progressive Web App) on a phone, tablet or computer: its own
+window and icon, opening on the Overview. `app/manifest.ts`, the icons in `public/icons` (the
+sidebar's brand mark), and `public/sw.js`. The service worker shows pushes, opens a tapped one,
+and shows `offline.html` when a screen cannot load. **It caches no business data and no API
+response**: a stale rate or booking is worse than no page. Chrome and Edge offer Install
+themselves (and on the Notifications screen); on an iPhone it is Share → Add to Home Screen, which
+iOS (16.4+) requires before it will push at all.
+
+**The bell** in the top bar shows each person what concerns them, and `/notifications` lists it all
+with the settings. **Push** sends the same to every device the person turned it on for. One rule
+decides who is told: **nobody hears about a record they could not open** (`lib/notify.ts`). The
+screen's VIEW is required; a row-scoped screen (inquiries, quotations, bookings) tells someone
+without VIEW_ALL only about their own; personal items (a lead's follow-up, a quotation ending) go
+only to the record's own people, never to everyone who could open it; nobody is told about what
+they did themselves. Staff only: agents and customers get no bell yet. Each person can switch off
+a group (`NOTIFICATION_TOPICS` in `@ff/shared`); off means not made, neither bell nor push.
+
+**Date reminders** (`lib/reminders.ts`) are made once a day from **9:00 in the workspace's own
+time zone** (until 18:00; after that, tomorrow), and each person gets **one push, the morning
+summary**, counting them; the reminders themselves are in the bell. A reminder found later the
+same day (a restart) is pushed on its own. Each has a dedupe key — kind, record, day — so running
+twice, or two API containers, tells nobody twice. No cron: the API runs it.
+
+| Reminder | When | Who |
+|---|---|---|
+| Sales lead follow-up | due today; and the morning after, if missed | the lead's owner |
+| Inquiry / quotation follow-up | the latest follow-up's next date is today | the salesperson / who made the quotation and the salesperson |
+| Quotation ending | a sent quotation within 3 days of its validity (once per validity date) | the same |
+| Cargo, SI and VGM cut-off | approved schedule, the day before and on the day, not yet departed | the booking team (row scope) |
+| Cargo handover | the booking's handover date is today, cargo not all received | Cargo Receipt |
+| On board not confirmed | export ETD was yesterday, no Departed | Depart-Arrive |
+| Arriving / arrival not confirmed | import ETA in 2 days; ETA was yesterday, no Arrived | Depart-Arrive |
+| Shipment Advise not sent | export ETD was yesterday | Shipment Advise |
+| Bill not issued | export advise sent, ETD 2 days ago, not issued on BL Print (the BB Report's rule) | BL Print |
+| Rates ending / ended | published rates valid to in 7 days; ended yesterday (one line per mode) | that Purchase screen's EDIT holders |
+| Shipments to invoice | ready, advise sent 3+ days ago, no issued freight invoice (one line a day) | Awaiting Freight Inv |
+| TA/DA waiting | submitted 2+ days ago | TA/DA APPROVE holders |
+
+**Instant** (`lib/notify-events.ts`, called by the route after its save commits, never able to
+fail it): the customer approves or rejects the proposed vessel on the portal (to the proposer and
+the booking's people); the customer sends a BL draft (BL Draft); an agent sends a quote (the
+inquiry's salesperson); an inquiry names someone as its salesperson (that person); a TA/DA claim is
+submitted (approvers) or approved, not approved or paid (the employee); an email fails after its
+last retry (whoever sent it).
+
+**Push** (`lib/push.ts`) needs `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in the API's environment
+only. Without them push is off and the screen says so; the bell still fills, and due pushes are
+marked SKIPPED rather than kept, so adding keys later floods nobody. A push is retried 3 times;
+a device its push service no longer knows is retired. Signing out stops push on that device.
+`app_claim_push_batch` claims with SKIP LOCKED, like mail. A new kind is a line in
+`NOTIFICATION_KINDS` and the code that makes it.
+

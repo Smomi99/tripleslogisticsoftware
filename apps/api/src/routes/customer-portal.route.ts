@@ -33,6 +33,7 @@ import { loadQuotationForPrint, quotationDocument } from './quotation.route';
 import { adviseDocument, loadById as loadAdviseById } from './shipment-advise.route';
 import { shippingOrderDocument } from './shipping-order.route';
 import { HttpError } from '../lib/http-error';
+import { notifyBlDraftSubmitted, notifyVesselDecided } from '../lib/notify-events';
 import { parseId, parseRefId } from '../lib/request';
 import { type ApprovalResult, mailShipmentDecision, recordShipmentDecision } from '../lib/shipment-approval';
 import { type TenantDb, withCustomer, withTenant } from '../lib/tenant-client';
@@ -516,6 +517,7 @@ customerPortalRouter.post(
       }),
     );
     await mailShipmentDecision(auth.tenantId, shipmentId, auth.userId, mail);
+    await notifyVesselDecided(auth.tenantId, shipmentId, result);
 
     const payload: ApiSuccess<ApprovalResult> = { success: true, data: result };
     res.json(payload);
@@ -1041,6 +1043,7 @@ customerPortalRouter.post(
       });
       return loadLiveBlDraft(db, row.shipmentId);
     });
+    await notifyBlDraftSubmitted(auth.tenantId, id, auth.userId);
 
     const payload: ApiSuccess<BlDraftDto | null> = { success: true, data };
     res.json(payload);

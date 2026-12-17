@@ -3,6 +3,8 @@ import { env } from './config/env';
 import { startMailWorker, stopMailWorker } from './lib/email-queue';
 import { logger } from './lib/logger';
 import { disconnectDatabase } from './lib/prisma';
+import { startPushWorker, stopPushWorker } from './lib/push';
+import { startReminderWorker, stopReminderWorker } from './lib/reminders';
 
 const app = createApp();
 
@@ -19,12 +21,19 @@ const server = app.listen(env.API_PORT, () => {
  * and monitor, and not before.
  */
 startMailWorker();
+// Notifications (owner, 2026-12-17): the 9:00 reminders in each workspace's
+// own time zone, and the push sender. Both are safe with two containers — the
+// reminders by their dedupe keys, the pushes by app_claim_push_batch.
+startReminderWorker();
+startPushWorker();
 
 /** Finish in-flight requests and close the pool before exiting. */
 async function shutdown(signal: string): Promise<void> {
   logger.info(`${signal} received — shutting down`);
   // Stop taking new mail before closing the pool the sender needs.
   stopMailWorker();
+  stopReminderWorker();
+  stopPushWorker();
   server.close(() => {
     void disconnectDatabase().then(() => process.exit(0));
   });

@@ -21,6 +21,7 @@ import { CODE_RETRY_LIMIT, isUniqueViolation } from '../lib/codes';
 import { baseCurrency } from '../lib/currency-rate';
 import { money } from '../lib/debit-invoice';
 import { HttpError } from '../lib/http-error';
+import { notifyTaDaDecided, notifyTaDaSubmitted } from '../lib/notify-events';
 import { nextTaDaNo, seriesYearOf } from '../lib/inquiry-no';
 import { accountOption, accountTotals, createEntry, isMoney, isUsable, loadAccounts, systemAccount } from '../lib/ledger';
 import { parseId } from '../lib/request';
@@ -467,6 +468,7 @@ taDaRouter.post(
       });
       return claimDto(await loadClaim(db, id));
     });
+    await notifyTaDaSubmitted(auth.tenantId, auth.userId, data);
     const payload: ApiSuccess<TaDaClaimDto> = { success: true, data };
     res.json(payload);
   },
@@ -485,6 +487,7 @@ taDaRouter.post('/:id/approve', requirePermission(`${FEATURE}.APPROVE`), async (
     });
     return claimDto(await loadClaim(db, id));
   });
+  await notifyTaDaDecided(auth.tenantId, auth.userId, data);
   const payload: ApiSuccess<TaDaClaimDto> = { success: true, data };
   res.json(payload);
 });
@@ -509,6 +512,7 @@ taDaRouter.post('/:id/reject', requirePermission(`${FEATURE}.APPROVE`), async (r
     });
     return claimDto(await loadClaim(db, id));
   });
+  await notifyTaDaDecided(auth.tenantId, auth.userId, data);
   const payload: ApiSuccess<TaDaClaimDto> = { success: true, data };
   res.json(payload);
 });
@@ -555,6 +559,7 @@ taDaRouter.post(
       });
       return claimDto(await loadClaim(db, id));
     });
+    await notifyTaDaDecided(auth.tenantId, auth.userId, data);
     const payload: ApiSuccess<TaDaClaimDto> = { success: true, data };
     res.json(payload);
   },

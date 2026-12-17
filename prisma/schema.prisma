@@ -273,6 +273,9 @@ model Tenant {
   notificationSetting  NotificationSetting?
   businessProfile      BusinessProfile?
   notificationTeams    NotificationTeamSetting[]
+  notifications           Notification[]
+  pushSubscriptions       PushSubscription[]
+  notificationPreferences NotificationPreference[]
   preAlertDocuments    PreAlertDocument[]
   preAlerts            PreAlert[]
   agentQuotes          AgentQuote[]
@@ -1923,6 +1926,15 @@ model User {
   createdInquiryContacts InquiryPartyContact[] @relation("InquiryPartyContactCreatedBy")
 
   createdNotificationSettings NotificationSetting[] @relation("NotificationSettingCreatedBy")
+  /// The bell (owner request, 2026-12-17): what each person is told, the
+  /// devices their pushes go to, and the kinds they have switched off.
+  notifications                  Notification[]           @relation("NotificationRecipient")
+  pushSubscriptions              PushSubscription[]       @relation("PushSubscriptionOwner")
+  notificationPreferences        NotificationPreference[] @relation("NotificationPreferenceOwner")
+  createdPushSubscriptions       PushSubscription[]       @relation("PushSubscriptionCreatedBy")
+  updatedPushSubscriptions       PushSubscription[]       @relation("PushSubscriptionUpdatedBy")
+  createdNotificationPreferences NotificationPreference[] @relation("NotificationPreferenceCreatedBy")
+  updatedNotificationPreferences NotificationPreference[] @relation("NotificationPreferenceUpdatedBy")
   createdNotificationTeams    NotificationTeamSetting[] @relation("NotificationTeamSettingCreatedBy")
   updatedNotificationTeams    NotificationTeamSetting[] @relation("NotificationTeamSettingUpdatedBy")
   updatedNotificationSettings NotificationSetting[] @relation("NotificationSettingUpdatedBy")
@@ -3492,6 +3504,140 @@ model NotificationTeamSetting {
   @@unique([tenantId, id])
   @@index([tenantId])
   @@map("notification_team_setting")
+}
+
+/// Owner request, 2026-12-17: the bell in the top bar and push notifications.
+///
+/// What happened to a notification's push. A morning reminder waits for the
+/// 9:00 summary (IN_SUMMARY once it has gone in one); anything instant goes on
+/// its own. SKIPPED: nothing to send to — no device, push not set up on the
+/// server, or the person turned the kind off after it was made.
+enum NotificationPushStatus {
+  PENDING
+  SENT
+  IN_SUMMARY
+  SKIPPED
+  FAILED
+
+  @@map("notification_push_status")
+}
+
+/// client: none — owner request, 2026-12-17.
+///
+/// One thing one person is told: a reminder made from a date (a follow-up due,
+/// a cut-off tomorrow) or something that happened (a customer approved the
+/// vessel). The bell lists these; the push worker sends the instant ones.
+///
+/// The words are written when it is made and never change, like an email: a
+/// notification says what was true when it was sent, and tapping it opens the
+/// record as it is now. Nothing here is a business record, so there is no
+/// business code; dedupe_key is what stops the same reminder going twice.
+model Notification {
+  tenantId BigInt @map("tenant_id")
+  id       BigInt @id @default(autoincrement())
+  /// Who it is for. A staff login only.
+  userId   BigInt @map("user_id")
+
+  /// NOTIFICATION_KINDS in @ff/shared. Text rather than an enum, as
+  /// email_log.template_key is: a new kind is a code change, not a migration.
+  kind      String  @db.VarChar(64)
+  /// The group a person switches on or off (NOTIFICATION_TOPICS).
+  topic     String  @db.VarChar(32)
+  title     String  @db.VarChar(200)
+  body      String  @db.Text
+  /// The screen it opens: a path inside the app, never another site.
+  url       String  @db.VarChar(500)
+  /// The kind, the record and the day it is about: "QUOTATION_ENDING:12:2026-12-20".
+  /// Unique per person, so a reminder checked every 15 minutes is made once.
+  dedupeKey String  @map("dedupe_key") @db.VarChar(200)
+  /// True: pushed on its own straight away. False: waits for the morning summary.
+  instant   Boolean @default(false)
+
+  pushStatus   NotificationPushStatus @default(PENDING) @map("push_status")
+  pushAttempts Int                    @default(0) @map("push_attempts")
+  pushLockedAt DateTime?              @map("push_locked_at") @db.Timestamptz(6)
+  pushedAt     DateTime?              @map("pushed_at") @db.Timestamptz(6)
+  readAt       DateTime?              @map("read_at") @db.Timestamptz(6)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user   User   @relation("NotificationRecipient", fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict, map: "notification_user_id_fkey")
+
+  @@unique([tenantId, userId, dedupeKey])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, userId, createdAt])
+  @@index([userId])
+  @@map("notification")
+}
+
+/// client: none — owner request, 2026-12-17.
+///
+/// One browser or installed app a person has allowed to receive pushes. The
+/// endpoint and keys are what the browser handed over; nothing else about the
+/// device is kept beyond a label for the settings screen. A device signs out
+/// by deleting its row, and one the push service reports gone is deleted too.
+model PushSubscription {
+  tenantId      BigInt    @map("tenant_id")
+  id            BigInt    @id @default(autoincrement())
+  userId        BigInt    @map("user_id")
+  /// The push service's URL for this browser. One live row per endpoint per
+  /// workspace: a partial unique index in the migration.
+  endpoint      String    @db.Text
+  p256dh        String    @db.VarChar(200)
+  auth          String    @db.VarChar(100)
+  /// "Chrome on Android", for the settings screen. Never used to decide anything.
+  deviceLabel   String?   @map("device_label") @db.VarChar(100)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(6)
+
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy BigInt?   @map("created_by")
+  updatedBy BigInt?   @map("updated_by")
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user          User   @relation("PushSubscriptionOwner", fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict, map: "push_subscription_user_id_fkey")
+  createdByUser User?  @relation("PushSubscriptionCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedByUser User?  @relation("PushSubscriptionUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([tenantId, userId])
+  @@map("push_subscription")
+}
+
+/// client: none — owner request, 2026-12-17.
+///
+/// A kind of notification one person has switched off or back on. Every topic
+/// starts on, so a row exists only once somebody changes it.
+model NotificationPreference {
+  tenantId BigInt  @map("tenant_id")
+  id       BigInt  @id @default(autoincrement())
+  userId   BigInt  @map("user_id")
+  /// NOTIFICATION_TOPICS in @ff/shared.
+  topic    String  @db.VarChar(32)
+  enabled  Boolean @default(true)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy BigInt?  @map("created_by")
+  updatedBy BigInt?  @map("updated_by")
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user          User   @relation("NotificationPreferenceOwner", fields: [tenantId, userId], references: [tenantId, id], onDelete: Restrict, map: "notification_preference_user_id_fkey")
+  createdByUser User?  @relation("NotificationPreferenceCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedByUser User?  @relation("NotificationPreferenceUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, userId, topic])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("notification_preference")
 }
 
 model InquiryParty {

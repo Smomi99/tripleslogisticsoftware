@@ -25,6 +25,9 @@ export default defineConfig({
       // provider, from a test run. The AI suites inject their own config and a
       // fake fetch, so an unset key is a supported state here too.
       OPENROUTER_API_KEY: '',
+      // Push leaves the building too: a test never reaches a push service.
+      VAPID_PUBLIC_KEY: '',
+      VAPID_PRIVATE_KEY: '',
     },
   },
 });

@@ -104,6 +104,8 @@ async function cleanup(): Promise<void> {
     'port',
     'industry_sector',
     'email_log',
+    // A paid TA/DA claim tells its employee (owner, 2026-12-17).
+    'notification',
     'user',
     'employee',
   ]) {

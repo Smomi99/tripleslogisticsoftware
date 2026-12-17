@@ -5,6 +5,7 @@ import { ChevronDown, Menu, Search } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { AssistantButton } from '@/components/ai/assistant';
+import { NotificationBell } from '@/components/notifications/notification-bell';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -86,8 +87,9 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
         </ol>
       </nav>
 
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
         <AssistantButton />
+        <NotificationBell />
 
         <div className="relative hidden xl:block">
           <Search

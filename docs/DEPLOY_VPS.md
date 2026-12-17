@@ -427,6 +427,13 @@ should not be quotable. It is a command, and nothing invokes it on its own:
 
 ---
 
+**The 9:00 reminders need no cron.** The API makes each workspace's date
+reminders itself from 9:00 in that workspace's time zone, and sends pushes as
+they are due (`lib/reminders.ts`, `lib/push.ts`). Running two API containers is
+safe: neither tells anyone twice.
+
+---
+
 ## 11. Day-to-day operations
 
 ```bash
@@ -556,6 +563,14 @@ API has no AI key. Set `OPENROUTER_API_KEY` in `.env.production`, then
 `$COMPOSE up -d api` — the key is read when the API starts, and the web image
 needs no rebuild. `$COMPOSE exec api printenv OPENROUTER_API_KEY | wc -c` shows
 whether the container got it (more than 1) without printing the key.
+
+**No "Turn on push" on the Notifications screen, only "Push is not set up on
+this server yet".** The API has no VAPID keys. Make the pair once (see
+`.env.production.example`), set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, then
+`$COMPOSE up -d api`. Keep the pair: replacing it ends push on every device
+until each person turns it on again. The bell and the 9:00 reminders work
+without it. On an iPhone, push needs iOS 16.4 or later and the app added to
+the Home Screen; in Safari itself it is never offered.
 
 **`login` works, then everything 401s a few minutes later.** The refresh cookie
 is not coming back. Check that the app and the API are on the *same* hostname —
