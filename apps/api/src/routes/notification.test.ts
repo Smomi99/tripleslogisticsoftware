@@ -25,7 +25,7 @@ const { PrismaClient } = await import('../generated/prisma/client');
 const { signAccessToken } = await import('../lib/jwt');
 const { runReminders } = await import('../lib/reminders');
 const { drainPush } = await import('../lib/push');
-const { notifyInquiryAssigned } = await import('../lib/notify-events');
+const { notifyInquiryAssigned, vesselDecisionWording } = await import('../lib/notify-events');
 const { dayIn } = await import('../lib/tenant-day');
 
 const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: env.DATABASE_URL }) });
@@ -274,6 +274,48 @@ describe('instant notifications', () => {
     ).toBe(0);
     const summary = await owner.notification.findFirstOrThrow({ where: { tenantId: A.tenantId, userId: A.sales.id, kind: 'MORNING_SUMMARY' } });
     expect(summary.pushStatus).toBe('SKIPPED');
+  });
+});
+
+describe('the vessel decision', () => {
+  const po = (poNo: string, approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED', rejectionComments: string | null = null) => ({
+    poNo,
+    approvalStatus,
+    rejectionComments,
+  });
+
+  it('says plainly when every PO is approved', () => {
+    expect(vesselDecisionWording('BK-0123', 'ABC Apparels', [po('PO-1', 'APPROVED'), po('PO-2', 'APPROVED')])).toEqual({
+      title: 'Customer approved the vessel: BK-0123',
+      body: 'ABC Apparels. All 2 POs approved.',
+    });
+    expect(vesselDecisionWording('BK-0123', 'ABC Apparels', [po('PO-1', 'APPROVED')]).body).toBe('ABC Apparels.');
+  });
+
+  it('names the POs that did not go, with the customer’s reasons', () => {
+    expect(
+      vesselDecisionWording('BK-0123', 'ABC Apparels', [
+        po('PO-7780', 'APPROVED'),
+        po('PO-7781', 'REJECTED', 'goods not ready until 20 Dec'),
+        po('PO-7782', 'REJECTED'),
+        po('PO-7783', 'APPROVED'),
+        po('PO-7784', 'PENDING'),
+      ]),
+    ).toEqual({
+      title: 'Customer approved 2 of 5 POs: BK-0123',
+      body: 'ABC Apparels. Rejected: PO-7781 (“goods not ready until 20 Dec”), PO-7782. Not decided yet: PO-7784.',
+    });
+  });
+
+  it('gives the reason for a full rejection, and counts a long list', () => {
+    expect(vesselDecisionWording('BK-0124', 'Blue Knit', [po('PO-9', 'REJECTED', 'vessel too late')])).toEqual({
+      title: 'Customer rejected the vessel: BK-0124',
+      body: 'Blue Knit. Rejected: PO-9 (“vessel too late”).',
+    });
+    const many = Array.from({ length: 7 }, (_, i) => po(`PO-${i + 1}`, 'REJECTED'));
+    expect(vesselDecisionWording('BK-0125', 'Blue Knit', many).body).toBe(
+      'Blue Knit. Rejected: PO-1, PO-2, PO-3, PO-4, PO-5 and 2 more.',
+    );
   });
 });
 
