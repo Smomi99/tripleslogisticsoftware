@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 
 import { AssistantButton } from '@/components/ai/assistant';
 import { NotificationBell } from '@/components/notifications/notification-bell';
+import { useTour } from '@/components/tour/tour';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -49,6 +50,7 @@ function initialsOf(name: string): string {
 
 export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const { user, tenantSlug, signOut } = useSession();
+  const tour = useTour();
   const pathname = usePathname();
   const module = moduleForPath(pathname);
   const pageLabel = usePageLabel();
@@ -63,6 +65,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
         type="button"
         onClick={onOpenMenu}
         aria-label="Open menu"
+        data-tour="menu"
         className="-ml-1 rounded-manifest p-2 text-hull transition-colors duration-[120ms] hover:bg-paper lg:hidden"
       >
         <Menu className="size-5" />
@@ -114,6 +117,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
         <DropdownMenu.Root>
           <DropdownMenu.Trigger
             aria-label={`Account: ${displayName}`}
+            data-tour="account"
             className={cn(
               'flex items-center gap-2 rounded-full py-1 pl-1 pr-1 text-body text-hull sm:pr-2',
               'transition-colors duration-[120ms] hover:bg-paper',
@@ -149,6 +153,17 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
                   {tenantSlug}
                 </span>
               </p>
+              {tour !== null && user?.isExternal !== true && (
+                <DropdownMenu.Item
+                  onSelect={tour.start}
+                  className={cn(
+                    'cursor-pointer rounded-manifest px-3 py-2 text-body text-hull outline-none',
+                    'data-[highlighted]:bg-row-hover',
+                  )}
+                >
+                  Take the tour
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item
                 onSelect={() => void signOut()}
                 className={cn(

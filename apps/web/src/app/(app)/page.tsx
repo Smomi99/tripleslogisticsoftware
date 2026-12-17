@@ -28,6 +28,7 @@ import { bucketLabels, compact, count, rangeLabel, whole } from '@/components/ch
 import { StatTile } from '@/components/charts/stat-tile';
 import { MODULE_THEME } from '@/components/shell/module-theme';
 import { buildNav } from '@/components/shell/nav-config';
+import { useTourReady } from '@/components/tour/tour';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select } from '@/components/ui/field';
 import { PageHeader } from '@/components/ui/form-layout';
@@ -101,6 +102,9 @@ export default function OverviewPage() {
   const isExternal = user?.isExternal === true;
   const mayAny = !isExternal && Object.values(OVERVIEW_SECTION_PERMISSIONS).some((p) => can(p));
   const query = queryOf(applied);
+
+  // The tour waits for the figures, so it has them to point at.
+  useTourReady(!isExternal && (!mayAny || data !== null || error !== null));
 
   useEffect(() => {
     if (!mayAny) return;
@@ -186,7 +190,7 @@ export default function OverviewPage() {
         </div>
       )}
 
-      <section aria-labelledby="modules-heading" className="flex flex-col gap-3">
+      <section aria-labelledby="modules-heading" className="flex flex-col gap-3" data-tour="modules">
         <h2 id="modules-heading" className={mayAny ? 'text-section text-hull' : 'sr-only'}>
           {mayAny ? 'Jump to a module' : 'Modules'}
         </h2>
@@ -247,7 +251,7 @@ function PeriodFilter({
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-tour="period">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:gap-4">
         {/* Five choices do not fit across a phone; there they are a dropdown. */}
         <div className="sm:hidden">
@@ -309,7 +313,7 @@ function Headlines({ data }: { data: OverviewDto }) {
   const vs = against(range);
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-tour="headlines">
       {sales !== null && (
         <StatTile
           module="SALES"
@@ -389,7 +393,7 @@ function Charts({ data }: { data: OverviewDto }) {
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2" data-tour="charts">
       {sales !== null && (
         <>
           {overTime && (

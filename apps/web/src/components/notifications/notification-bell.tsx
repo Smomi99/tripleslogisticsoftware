@@ -59,6 +59,7 @@ export function NotificationBell() {
     <DropdownMenu.Root onOpenChange={(isOpen) => isOpen && load()}>
       <DropdownMenu.Trigger
         aria-label={label}
+        data-tour="bell"
         className={cn(
           'relative flex size-9 items-center justify-center rounded-full text-hull',
           'transition-colors duration-[120ms] hover:bg-paper',

@@ -320,6 +320,18 @@
     mask-image: linear-gradient(to bottom, transparent 35%, black 100%);
   }
 
+  /*
+   * The dashboard tour's lit area (components/tour): a clear window onto the
+   * page with a thin white edge, and everything outside it dimmed by its own
+   * shadow, so one element can be lit wherever it sits.
+   */
+  .tour-spotlight {
+    border-radius: var(--radius-card);
+    box-shadow:
+      0 0 0 2px color-mix(in oklab, white 85%, transparent),
+      0 0 0 200vmax color-mix(in oklab, var(--color-hull) 55%, transparent);
+  }
+
   /* Form labels: sentence case and a size up, easier to read than caps. */
   .label-field {
     font-size: var(--text-cell);

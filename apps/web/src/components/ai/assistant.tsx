@@ -1285,6 +1285,7 @@ export function AssistantButton() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={info.enabled ? 'Ask the Assistant' : 'My day'}
+        data-tour={info.enabled ? 'assistant-ask' : 'assistant-my-day'}
         className={cn(
           'flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-body font-medium text-harbour sm:px-3',
           'transition-colors duration-[120ms] hover:bg-row-hover',
