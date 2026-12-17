@@ -81,6 +81,7 @@ export function RowActions({
 
   return (
     <div
+      data-tour="row-actions"
       className={cn(
         'flex items-center gap-1.5',
         PILL,

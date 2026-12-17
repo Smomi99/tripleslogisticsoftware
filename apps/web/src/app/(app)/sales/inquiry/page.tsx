@@ -283,7 +283,7 @@ export default function InquiryListPage() {
           can('SALES.INQUIRY.CREATE') ? (
             <div className="flex flex-col gap-2 sm:flex-row">
               {options?.aiEnabled === true && (
-                <Button variant="secondary" onClick={() => setPasting(true)}>
+                <Button variant="secondary" onClick={() => setPasting(true)} data-tour="fill-from-message">
                   Fill from message
                 </Button>
               )}
