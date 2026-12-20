@@ -48,6 +48,7 @@ import {
 } from '@/components/ui/table-scroll';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
+import { useLinkedSearch } from '@/lib/use-linked-search';
 import { useIsPhone } from '@/lib/use-media-query';
 import { cn } from '@/lib/utils';
 
@@ -188,8 +189,10 @@ export function RateEntryScreen({
    * Chittagong–Hamburg rate to correct meant paging through every rate in the
    * mode.
    */
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  // A link can open the list already searched (a notification's record).
+  const linkedSearch = useLinkedSearch();
+  const [searchInput, setSearchInput] = useState(linkedSearch);
+  const [search, setSearch] = useState(linkedSearch);
   const [polIds, setPolIds] = useState<string[]>([]);
   const [podIds, setPodIds] = useState<string[]>([]);
   const [carrierId, setCarrierId] = useState('');
@@ -203,6 +206,14 @@ export function RateEntryScreen({
     }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  // A later link to this screen while it is open (another notification tapped).
+  useEffect(() => {
+    if (linkedSearch === '') return;
+    setSearchInput(linkedSearch);
+    setSearch(linkedSearch);
+    setPage(1);
+  }, [linkedSearch]);
   const [isPending, setPending] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 

@@ -23,6 +23,7 @@ import { Status } from '@/components/ui/status';
 import { Tabs } from '@/components/ui/tabs';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
+import { useLinkedSearch } from '@/lib/use-linked-search';
 
 /**
  * The direct list screens for Approval, Shipping Order and Cargo Receipt.
@@ -165,8 +166,10 @@ export function WorklistScreen({
   const [rows, setRows] = useState<ShipmentWorklistRow[]>([]);
   const [meta, setMeta] = useState<Meta>({ page: 1, limit: 25, total: 0 });
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  // A link can open the list already searched (a notification's record).
+  const linkedSearch = useLinkedSearch();
+  const [searchInput, setSearchInput] = useState(linkedSearch);
+  const [search, setSearch] = useState(linkedSearch);
   const [view, setView] = useState<string>(() => defaultWorklistView(worklist));
   const [mode, setMode] = useState<string>(fixedMode ?? '');
   const [sortBy, setSortBy] = useState('');
@@ -184,6 +187,14 @@ export function WorklistScreen({
     }, 300);
     return () => clearTimeout(id);
   }, [searchInput]);
+
+  // A later link to this screen while it is open (another notification tapped).
+  useEffect(() => {
+    if (linkedSearch === '') return;
+    setSearchInput(linkedSearch);
+    setSearch(linkedSearch);
+    setPage(1);
+  }, [linkedSearch]);
 
   const active = config.views.find((v) => v.id === view) ?? config.views[0];
   /*

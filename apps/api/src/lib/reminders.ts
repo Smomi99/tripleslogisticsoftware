@@ -1,14 +1,16 @@
-import {
-  MORNING_SUMMARY_KIND,
-  NOTIFICATION_TOPIC_INFO,
-  READY_TO_INVOICE_STATUSES,
-  REMINDER_HOUR,
-  type NotificationTopic,
-} from '@ff/shared';
+import { READY_TO_INVOICE_STATUSES, REMINDER_HOUR } from '@ff/shared';
 
 import type { Prisma, RateMode, ShipmentStatus } from '../generated/prisma/client';
 import { logger } from './logger';
-import { createNotifications, loadStaff, type NotificationDraft, recipientsOf, type Staff, type Target } from './notify';
+import {
+  createNotifications,
+  loadStaff,
+  type NotificationDraft,
+  recipientsOf,
+  recordInList,
+  type Staff,
+  type Target,
+} from './notify';
 import { prisma } from './prisma';
 import { dayIn, nextDay, startOfDayIn } from './tenant-day';
 import { type TenantDb, withTenant } from './tenant-client';
@@ -18,8 +20,8 @@ import { type TenantDb, withTenant } from './tenant-client';
  *
  * Once a day, from 9:00 in the workspace's own time zone, every check below
  * looks at today's dates and makes a notification for each person a date
- * concerns. Each person then gets one push, the morning summary, counting
- * what is waiting; the reminders themselves are in the bell.
+ * concerns. Each is in the bell and is its own push, and opens the record it
+ * names: its own page, or its list searched to its code (owner, 2026-12-20).
  *
  * Every check reads the same fields the screen it points at shows, and is
  * told only to people who can open that screen (lib/notify.ts). A dedupe key
@@ -140,7 +142,7 @@ async function leadFollowups(db: TenantDb, t: Today): Promise<Reminder[]> {
         kind: due ? 'LEAD_FOLLOWUP_DUE' : 'LEAD_FOLLOWUP_OVERDUE',
         title: due ? `Follow up today: ${lead.name}` : `Follow-up missed: ${lead.name}`,
         body: due ? `Sales lead ${lead.code}.` : `Sales lead ${lead.code} was due yesterday.`,
-        url: '/sales/sales-lead-followup',
+        url: recordInList('/sales/sales-lead-followup', lead.code),
         dedupeKey: `${due ? 'LEAD_FOLLOWUP_DUE' : 'LEAD_FOLLOWUP_OVERDUE'}:${lead.id.toString()}:${t.day}`,
       },
       // The lead's owner; one with no owner yet belongs to whoever entered it.
@@ -191,7 +193,7 @@ async function inquiryFollowups(db: TenantDb, t: Today): Promise<Reminder[]> {
         kind: 'INQUIRY_FOLLOWUP_DUE',
         title: `Follow up today: ${inquiry.customer.name}`,
         body: `Inquiry ${inquiry.code}.`,
-        url: '/sales/inquiry',
+        url: recordInList('/sales/inquiry', inquiry.code),
         dedupeKey: `INQUIRY_FOLLOWUP_DUE:${inquiry.id.toString()}:${t.day}`,
       },
       target: {
@@ -332,7 +334,7 @@ async function goodsHandover(db: TenantDb, t: Today): Promise<Reminder[]> {
       kind: 'GOODS_HANDOVER',
       title: `Cargo handover today: ${b.code}`,
       body: b.customer.name,
-      url: '/operation/cargo-receipt',
+      url: recordInList('/operation/cargo-receipt', b.code),
       dedupeKey: `GOODS_HANDOVER:${b.id.toString()}:${t.day}`,
     },
     target: { feature: 'OPERATION.CARGO_RECEIPT', audience: 'TEAM' },
@@ -349,14 +351,14 @@ async function onBoardMissing(db: TenantDb, t: Today): Promise<Reminder[]> {
       quotation: { movementType: 'OUTBOUND' },
       milestones: { none: { kind: 'DEPARTED', deletedAt: null } },
     },
-    select: { id: true, code: true, customer: { select: { name: true } } },
+    select: { id: true, code: true, shipmentType: true, customer: { select: { name: true } } },
   });
   return bookings.map((b) => ({
     draft: {
       kind: 'ON_BOARD_MISSING',
       title: `Sailed? No on-board confirmation: ${b.code}`,
       body: `${b.customer.name}. ETD was yesterday.`,
-      url: '/cs/depart-arrive',
+      url: recordInList(b.shipmentType === 'AIR' ? '/cs/depart-arrive/onboard-air' : '/cs/depart-arrive/onboard-sea', b.code),
       dedupeKey: `ON_BOARD_MISSING:${b.id.toString()}:${t.day}`,
     },
     target: { feature: 'CUSTOMER_SERVICE.DEPART_ARRIVE', audience: 'TEAM' },
@@ -378,7 +380,12 @@ async function arrivals(db: TenantDb, t: Today): Promise<Reminder[]> {
         { eta: window(yesterday), shipment: { milestones: { none: { kind: 'ARRIVED', deletedAt: null } } } },
       ],
     },
-    select: { id: true, houseBlNo: true, eta: true, shipment: { select: { code: true, customer: { select: { name: true } } } } },
+    select: {
+      id: true,
+      houseBlNo: true,
+      eta: true,
+      shipment: { select: { code: true, shipmentType: true, customer: { select: { name: true } } } },
+    },
   });
   const dayOf = dayIn(t.zone);
   return advises.map((a) => {
@@ -391,7 +398,10 @@ async function arrivals(db: TenantDb, t: Today): Promise<Reminder[]> {
         body: arriving
           ? `${a.shipment.customer.name}, HBL ${a.houseBlNo}.`
           : `${a.shipment.customer.name}, HBL ${a.houseBlNo}. ETA was yesterday.`,
-        url: '/cs/depart-arrive',
+        url: recordInList(
+          a.shipment.shipmentType === 'AIR' ? '/cs/depart-arrive/arrival-air' : '/cs/depart-arrive/arrival-sea',
+          a.shipment.code,
+        ),
         dedupeKey: `${kind}:${a.id.toString()}:${t.day}`,
       },
       target: { feature: 'CUSTOMER_SERVICE.DEPART_ARRIVE', audience: 'TEAM' },
@@ -423,7 +433,10 @@ async function adviseNotSent(db: TenantDb, t: Today): Promise<Reminder[]> {
       kind: 'ADVISE_NOT_SENT',
       title: `Shipment Advise not sent: ${b.code}`,
       body: `${b.customer.name}. ETD was yesterday.`,
-      url: b.shipmentType === 'AIR' ? '/documentation/shipment-advise-air' : '/documentation/shipment-advise-sea',
+      url: recordInList(
+        b.shipmentType === 'AIR' ? '/documentation/shipment-advise-air' : '/documentation/shipment-advise-sea',
+        b.code,
+      ),
       dedupeKey: `ADVISE_NOT_SENT:${b.id.toString()}:${t.day}`,
     },
     target: { feature: 'DOCUMENTATION.SHIPMENT_ADVISE', audience: 'TEAM' },
@@ -454,7 +467,7 @@ async function blNotIssued(db: TenantDb, t: Today): Promise<Reminder[]> {
       kind: 'BL_NOT_ISSUED',
       title: `Bill not issued: ${a.houseBlNo}`,
       body: `${a.shipment.code}, ${a.shipment.customer.name}. Sailed ${shortDay(day)}.`,
-      url: '/documentation/bl-print',
+      url: recordInList('/documentation/bl-print', a.shipment.code),
       dedupeKey: `BL_NOT_ISSUED:${a.id.toString()}:${t.day}`,
     },
     target: { feature: 'DOCUMENTATION.BL_PRINT', audience: 'TEAM' },
@@ -475,44 +488,58 @@ const RATE_SCREENS: Record<RateMode, { feature: string; url: string; label: stri
 async function rates(db: TenantDb, t: Today): Promise<Reminder[]> {
   const ending = asDate(addDays(t.day, 7));
   const ended = asDate(addDays(t.day, -1));
+  const select = { mode: true, code: true } as const;
   const [soon, gone] = await Promise.all([
-    db.freightRate.groupBy({
-      by: ['mode'],
+    db.freightRate.findMany({
       where: { deletedAt: null, isActive: true, status: 'PUBLISHED', validTo: ending },
-      _count: { _all: true },
+      select,
     }),
     // The nightly expiry may already have marked yesterday's rates EXPIRED.
-    db.freightRate.groupBy({
-      by: ['mode'],
+    db.freightRate.findMany({
       where: { deletedAt: null, isActive: true, status: { in: ['PUBLISHED', 'EXPIRED'] }, validTo: ended },
-      _count: { _all: true },
+      select,
     }),
   ]);
+  /** The codes of each mode's rates: one line per mode. */
+  const byMode = (rows: readonly { mode: RateMode; code: string }[]): [RateMode, string[]][] => {
+    const out = new Map<RateMode, string[]>();
+    for (const row of rows) out.set(row.mode, [...(out.get(row.mode) ?? []), row.code]);
+    return [...out.entries()];
+  };
   const target = (mode: RateMode): Target => ({
     feature: RATE_SCREENS[mode].feature,
     audience: 'TEAM',
     alsoRequires: `${RATE_SCREENS[mode].feature}.EDIT`,
   });
+  /** One rate opens on itself; several open the screen they are on. */
+  const urlOf = (mode: RateMode, codes: readonly string[]): string =>
+    codes.length === 1 && codes[0] !== undefined ? recordInList(RATE_SCREENS[mode].url, codes[0]) : RATE_SCREENS[mode].url;
   return [
-    ...soon.map((g) => ({
+    ...byMode(soon).map(([mode, codes]) => ({
       draft: {
         kind: 'RATES_ENDING' as const,
-        title: `${plural(g._count._all, `${RATE_SCREENS[g.mode].label} rate`)} end in 7 days`,
-        body: `Valid to ${shortDay(addDays(t.day, 7))}. Renew them before they leave the Price List.`,
-        url: RATE_SCREENS[g.mode].url,
-        dedupeKey: `RATES_ENDING:${g.mode}:${t.day}`,
+        title: `${plural(codes.length, `${RATE_SCREENS[mode].label} rate`)} ${codes.length === 1 ? 'ends' : 'end'} in 7 days`,
+        body:
+          codes.length === 1
+            ? `${codes[0] ?? ''} is valid to ${shortDay(addDays(t.day, 7))}. Renew it before it leaves the Price List.`
+            : `Valid to ${shortDay(addDays(t.day, 7))}. Renew them before they leave the Price List.`,
+        url: urlOf(mode, codes),
+        dedupeKey: `RATES_ENDING:${mode}:${t.day}`,
       },
-      target: target(g.mode),
+      target: target(mode),
     })),
-    ...gone.map((g) => ({
+    ...byMode(gone).map(([mode, codes]) => ({
       draft: {
         kind: 'RATES_ENDED' as const,
-        title: `${plural(g._count._all, `${RATE_SCREENS[g.mode].label} rate`)} ended last night`,
-        body: 'They are off the Price List until renewed.',
-        url: RATE_SCREENS[g.mode].url,
-        dedupeKey: `RATES_ENDED:${g.mode}:${t.day}`,
+        title: `${plural(codes.length, `${RATE_SCREENS[mode].label} rate`)} ended last night`,
+        body:
+          codes.length === 1
+            ? `${codes[0] ?? ''} is off the Price List until renewed.`
+            : 'They are off the Price List until renewed.',
+        url: urlOf(mode, codes),
+        dedupeKey: `RATES_ENDED:${mode}:${t.day}`,
       },
-      target: target(g.mode),
+      target: target(mode),
     })),
   ];
 }
@@ -525,22 +552,26 @@ async function rates(db: TenantDb, t: Today): Promise<Reminder[]> {
 async function readyToInvoice(db: TenantDb, t: Today): Promise<Reminder[]> {
   const before = new Date(t.now.getTime() - 3 * 24 * 60 * 60 * 1000);
   const sentBefore = { ...SENT_ADVISE, sentAt: { lte: before } };
-  const count = await db.shipment.count({
-    where: {
-      deletedAt: null,
-      status: { in: [...READY_TO_INVOICE_STATUSES] },
-      debitInvoices: { none: { kind: 'FREIGHT', status: 'ISSUED', deletedAt: null } },
-      OR: [{ advises: { some: sentBefore } }, { adviseBookings: { some: { releasedAt: null, deletedAt: null, advise: sentBefore } } }],
-    },
-  });
+  const where: Prisma.ShipmentWhereInput = {
+    deletedAt: null,
+    status: { in: [...READY_TO_INVOICE_STATUSES] },
+    debitInvoices: { none: { kind: 'FREIGHT', status: 'ISSUED', deletedAt: null } },
+    OR: [{ advises: { some: sentBefore } }, { adviseBookings: { some: { releasedAt: null, deletedAt: null, advise: sentBefore } } }],
+  };
+  const count = await db.shipment.count({ where });
   if (count === 0) return [];
+  // One shipment opens on itself; several open the list.
+  const only = count === 1 ? await db.shipment.findFirst({ where, select: { code: true } }) : null;
   return [
     {
       draft: {
         kind: 'READY_TO_INVOICE',
         title: `${plural(count, 'shipment')} waiting 3+ days for the freight invoice`,
-        body: 'Their Shipment Advise went out 3 or more days ago.',
-        url: '/accounts/awaiting-freight-inv',
+        body:
+          only === null
+            ? 'Their Shipment Advise went out 3 or more days ago.'
+            : `${only.code}. Its Shipment Advise went out 3 or more days ago.`,
+        url: only === null ? '/accounts/awaiting-freight-inv' : recordInList('/accounts/awaiting-freight-inv', only.code),
         dedupeKey: `READY_TO_INVOICE:${t.day}`,
       },
       target: { feature: 'ACCOUNTS.AWAITING_FREIGHT_INV', audience: 'TEAM' },
@@ -551,15 +582,18 @@ async function readyToInvoice(db: TenantDb, t: Today): Promise<Reminder[]> {
 /** TA/DA claims submitted 2 or more days ago and still not decided. */
 async function taDaWaiting(db: TenantDb, t: Today): Promise<Reminder[]> {
   const before = new Date(t.now.getTime() - 2 * 24 * 60 * 60 * 1000);
-  const count = await db.taDaClaim.count({ where: { deletedAt: null, status: 'SUBMITTED', submittedAt: { lte: before } } });
+  const where: Prisma.TaDaClaimWhereInput = { deletedAt: null, status: 'SUBMITTED', submittedAt: { lte: before } };
+  const count = await db.taDaClaim.count({ where });
   if (count === 0) return [];
+  // One claim opens on its own page; several open the list.
+  const only = count === 1 ? await db.taDaClaim.findFirst({ where, select: { id: true } }) : null;
   return [
     {
       draft: {
         kind: 'TA_DA_WAITING',
         title: `${plural(count, 'TA/DA claim')} waiting for approval`,
         body: 'Submitted 2 or more days ago.',
-        url: '/accounts/ta-da',
+        url: only === null ? '/accounts/ta-da' : `/accounts/ta-da/${only.id.toString()}`,
         dedupeKey: `TA_DA_WAITING:${t.day}`,
       },
       target: { feature: 'ACCOUNTS.TA_DA', audience: 'TEAM', alsoRequires: 'ACCOUNTS.TA_DA.APPROVE' },
@@ -584,75 +618,26 @@ const CHECKS: readonly ((db: TenantDb, t: Today) => Promise<Reminder[]>)[] = [
 ];
 
 // ===========================================================================
-// The morning summary
+// Push: one per reminder
 // ===========================================================================
 
 /**
- * One push per person for the morning's reminders. A reminder found after
- * the person's summary went out (a restart later in the day) is pushed on its
- * own instead. Reminders left from an earlier day are not pushed at all.
+ * Each reminder is its own push, so a tap opens the record it is about
+ * (owner, 2026-12-20: a push opens the one thing it names, never a list).
+ * Reminders are made from 9:00, so they are pushed as they are made; one left
+ * unpushed from an earlier day is not pushed at all, as it is stale by now.
  */
-async function summarise(db: TenantDb, tenantId: bigint, t: Today): Promise<number> {
+async function releasePushes(db: TenantDb, t: Today): Promise<number> {
   const dayStart = startOfDayIn(t.day, t.zone);
   await db.notification.updateMany({
     where: { instant: false, pushStatus: 'PENDING', deletedAt: null, createdAt: { lt: dayStart } },
     data: { pushStatus: 'SKIPPED' },
   });
-  const waiting = await db.notification.findMany({
+  const released = await db.notification.updateMany({
     where: { instant: false, pushStatus: 'PENDING', deletedAt: null, createdAt: { gte: dayStart } },
-    select: { id: true, userId: true, topic: true, title: true, url: true },
-    orderBy: { id: 'asc' },
+    data: { instant: true },
   });
-  if (waiting.length === 0) return 0;
-
-  const byUser = new Map<bigint, typeof waiting>();
-  for (const row of waiting) byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row]);
-
-  const summaryKey = `${MORNING_SUMMARY_KIND}:${t.day}`;
-  const already = new Set(
-    (
-      await db.notification.findMany({
-        where: { kind: MORNING_SUMMARY_KIND, dedupeKey: summaryKey, userId: { in: [...byUser.keys()] } },
-        select: { userId: true },
-      })
-    ).map((r) => r.userId),
-  );
-
-  let made = 0;
-  for (const [userId, rows] of byUser) {
-    const ids = rows.map((r) => r.id);
-    if (already.has(userId)) {
-      await db.notification.updateMany({ where: { id: { in: ids } }, data: { instant: true } });
-      continue;
-    }
-    const counts = new Map<string, number>();
-    for (const row of rows) counts.set(row.topic, (counts.get(row.topic) ?? 0) + 1);
-    const only = rows.length === 1 ? rows[0] : undefined;
-    const body =
-      only !== undefined
-        ? only.title
-        : [...counts.entries()]
-            .map(([topic, n]) => `${NOTIFICATION_TOPIC_INFO[topic as NotificationTopic]?.label ?? topic}: ${n}`)
-            .join(' · ');
-    await db.notification.create({
-      data: {
-        tenantId,
-        userId,
-        kind: MORNING_SUMMARY_KIND,
-        topic: 'SUMMARY',
-        title: only !== undefined ? 'Today’s reminder' : `Today: ${rows.length} reminders`,
-        body,
-        url: only?.url ?? '/notifications',
-        dedupeKey: summaryKey,
-        instant: true,
-        // The bell lists the reminders themselves, never the summary.
-        readAt: new Date(),
-      },
-    });
-    await db.notification.updateMany({ where: { id: { in: ids } }, data: { pushStatus: 'IN_SUMMARY' } });
-    made += 1;
-  }
-  return made;
+  return released.count;
 }
 
 // ===========================================================================
@@ -660,7 +645,7 @@ async function summarise(db: TenantDb, tenantId: bigint, t: Today): Promise<numb
 // ===========================================================================
 
 /**
- * Makes one workspace's reminders for its today and sends the summaries.
+ * Makes one workspace's reminders for its today and hands them to push.
  * Exported so a test can run it for a fixed moment.
  *
  * Each step is its own short transaction, so a large workspace never holds one
@@ -671,7 +656,7 @@ export async function runReminders(
   tenantId: bigint,
   zone: string,
   now: Date = new Date(),
-): Promise<{ reminders: number; summaries: number }> {
+): Promise<{ reminders: number; pushed: number }> {
   const t: Today = { day: dayIn(zone)(now), zone, now };
   const staff: Staff[] = await withTenant(tenantId, (db) => loadStaff(db));
   const items: { draft: NotificationDraft; recipients: bigint[] }[] = [];
@@ -682,8 +667,8 @@ export async function runReminders(
     }
   }
   const reminders = await withTenant(tenantId, (db) => createNotifications(db, tenantId, items));
-  const summaries = await withTenant(tenantId, (db) => summarise(db, tenantId, t));
-  return { reminders, summaries };
+  const pushed = await withTenant(tenantId, (db) => releasePushes(db, t));
+  return { reminders, pushed };
 }
 
 /** The workspace → the day its reminders last ran in this process. */

@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 
 import { MODULE_THEME } from '@/components/shell/module-theme';
@@ -92,7 +92,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <TopBar onOpenMenu={() => setMenuOpen(true)} />
           <main className="flex-1 overflow-auto p-3 pb-6 sm:p-5">
             {permitted ? (
-              children
+              // Lists read the link's ?search= (lib/use-linked-search.ts), which
+              // the App Router wants inside a Suspense boundary.
+              <Suspense fallback={null}>{children}</Suspense>
             ) : (
               <div className="flex flex-col items-start gap-2">
                 <h1 className="text-page-title text-hull">Not available</h1>

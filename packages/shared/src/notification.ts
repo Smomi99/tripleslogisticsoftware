@@ -7,8 +7,8 @@ import { z } from 'zod';
  * A notification is one thing one person is told: a reminder made from a date
  * on a record (a follow-up due, a cut-off tomorrow) or something that just
  * happened (a customer approved the vessel). Reminders are checked from 9:00 in
- * the workspace's time zone and go out together as one morning summary push;
- * events go at once. Everything pushed is also in the bell.
+ * the workspace's time zone; events go at once. Each is its own push and opens
+ * the record it names (owner, 2026-12-20). Everything pushed is also in the bell.
  *
  * Who is told is the record's own person for personal items (the lead owner,
  * the inquiry's salesperson, whoever made the quotation) and everyone who can
@@ -62,10 +62,11 @@ export const NOTIFICATION_TOPIC_INFO: Record<NotificationTopic, { label: string;
 
 /**
  * Every kind of notification, with its group and whether it waits for the
- * morning summary. A new kind is a line here and the code that makes it.
+ * day's reminder run before it is pushed. A new kind is a line here and the
+ * code that makes it.
  */
 export const NOTIFICATION_KINDS = {
-  // Date reminders: checked from 9:00, pushed together as the morning summary.
+  // Date reminders: checked from 9:00, each pushed once the run is done.
   LEAD_FOLLOWUP_DUE: { topic: 'FOLLOWUPS', instant: false },
   LEAD_FOLLOWUP_OVERDUE: { topic: 'FOLLOWUPS', instant: false },
   INQUIRY_FOLLOWUP_DUE: { topic: 'FOLLOWUPS', instant: false },
@@ -94,8 +95,8 @@ export const NOTIFICATION_KINDS = {
 export type NotificationKind = keyof typeof NOTIFICATION_KINDS;
 
 /**
- * The 9:00 push that carries the morning's reminders. Never listed in the bell:
- * the reminders it counts are there one by one.
+ * The combined 9:00 push used until 2026-12-20, when each reminder became its
+ * own push. No longer made; kept so the bell still leaves out the old rows.
  */
 export const MORNING_SUMMARY_KIND = 'MORNING_SUMMARY';
 
