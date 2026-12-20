@@ -59,7 +59,7 @@ export default function LoginPage() {
         containers — the same marks the sidebar uses for each module.
       */}
       <div className="relative hidden flex-1 flex-col justify-between overflow-hidden bg-hull p-10 text-white lg:flex">
-        <span className="font-mono text-cell font-medium tracking-wider">FF·ERP</span>
+        <span className="font-mono text-cell font-medium tracking-wider">Trinexa</span>
         <div aria-hidden="true" className="grid w-fit grid-cols-4 gap-2">
           {[
             'purchase',

@@ -166,7 +166,7 @@ function Brand() {
         <span data-module="accounts" className="size-2.5 rounded-[3px] bg-module" />
       </span>
       <span className="flex flex-col leading-tight">
-        <span className="font-mono text-cell font-semibold tracking-wider text-white">FF·ERP</span>
+        <span className="font-mono text-cell font-semibold tracking-wider text-white">Trinexa</span>
         <span className="text-[11px] text-white/50">Freight forwarding</span>
       </span>
     </span>
