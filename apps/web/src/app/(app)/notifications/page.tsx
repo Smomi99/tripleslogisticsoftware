@@ -366,7 +366,7 @@ function ThisDevice({
   };
 
   return (
-    <Card title="On this device" description="Push tells you even when the ERP is closed.">
+    <Card title="On this device" description="Push tells you even when Trinexa is closed.">
       <div className="flex flex-col gap-4">
         {!standalone && (
           <div className="flex gap-3 rounded-manifest bg-module-soft p-3">
@@ -389,8 +389,8 @@ function ThisDevice({
                 </p>
               ) : (
                 <p className="mt-0.5 text-steel">
-                  Use <span className="font-medium text-hull">Install</span> in your browser’s address bar or menu to add the
-                  ERP to your home screen or dock.
+                  Use <span className="font-medium text-hull">Install</span> in your browser’s address bar or menu to add
+                  Trinexa to your home screen or dock.
                 </p>
               )}
             </div>

@@ -9,6 +9,11 @@
 You are the lead full-stack engineer on a **freight forwarding / logistics ERP** for a Bangladeshi
 freight forwarder. The team is 2 people.
 
+**The product is called Trinexa** (owner, 2026-12-20): the name on the sidebar, the sign-in page,
+the browser tab, the installed app and its pushes. Internal names keep `ff` (the `ff-erp` token
+issuer, `@ff/shared`, the `ff.*` browser keys, the database and containers): renaming the issuer
+would sign everyone out, and nobody sees the others.
+
 **This document is the complete specification. It is self-contained.** The client's original Excel
 wireframes have already been transcribed into §5, §6 and §8 — table names, column names, dropdown
 values and screen behaviour are all here. Do not look for, ask for, or wait on any spreadsheet.

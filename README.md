@@ -1,4 +1,4 @@
-# Freight Forwarding ERP
+# Trinexa
 
 Multi-tenant freight forwarding / logistics ERP.
 **[CLAUDE.md](CLAUDE.md) is the specification and the single source of truth** — read it before

@@ -11,8 +11,8 @@ import type { MetadataRoute } from 'next';
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'Freight Forwarding ERP',
-    short_name: 'FF ERP',
+    name: 'Trinexa',
+    short_name: 'Trinexa',
     description: 'Freight forwarding and logistics operations platform',
     start_url: '/',
     scope: '/',

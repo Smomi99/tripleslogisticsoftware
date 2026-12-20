@@ -47,9 +47,9 @@ self.addEventListener('push', (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: 'Freight Forwarding ERP', body: event.data ? event.data.text() : '' };
+    data = { title: 'Trinexa', body: event.data ? event.data.text() : '' };
   }
-  const title = typeof data.title === 'string' && data.title !== '' ? data.title : 'Freight Forwarding ERP';
+  const title = typeof data.title === 'string' && data.title !== '' ? data.title : 'Trinexa';
   event.waitUntil(
     Promise.all([
       self.registration.showNotification(title, {
