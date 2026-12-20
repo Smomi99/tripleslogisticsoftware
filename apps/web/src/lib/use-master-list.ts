@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from './api-client';
 import { useSession } from './session';
+import { useLinkedSearch } from './use-linked-search';
 
 /**
  * The list mechanics every §8 master screen needs: debounced server-side
@@ -49,8 +50,10 @@ export function useMasterList<TRow, TSort extends string>(
   const [isPending, setIsPending] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  // A link can open the list already searched (a notification's record).
+  const linkedSearch = useLinkedSearch();
+  const [searchInput, setSearchInput] = useState(linkedSearch);
+  const [search, setSearch] = useState(linkedSearch);
   const [page, setPage] = useState(1);
   const [sortBy, setSortBy] = useState<TSort>(defaultSort);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(defaultOrder);
@@ -64,6 +67,14 @@ export function useMasterList<TRow, TSort extends string>(
     }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  // A later link to this screen while it is open (another notification tapped).
+  useEffect(() => {
+    if (linkedSearch === '') return;
+    setSearchInput(linkedSearch);
+    setSearch(linkedSearch);
+    setPage(1);
+  }, [linkedSearch]);
 
   const requestIdRef = useRef(0);
 

@@ -1,6 +1,6 @@
 import type { InquiryDto, TaDaClaimDto } from '@ff/shared';
 
-import { notifyAbout } from './notify';
+import { notifyAbout, recordInList } from './notify';
 
 /**
  * The instant notifications: something just happened that someone is waiting
@@ -124,7 +124,7 @@ export function notifyBlDraftSubmitted(tenantId: bigint, blDraftId: bigint, acto
           kind: 'BL_DRAFT_SUBMITTED',
           title: `BL draft from the customer: ${draft.shipment.code}`,
           body: `${draft.shipment.customer.name} sent their BL draft for checking.`,
-          url: '/documentation/bl-draft',
+          url: recordInList('/documentation/bl-draft', draft.shipment.code),
           dedupeKey: `BL_DRAFT_SUBMITTED:${draft.id.toString()}:${draft.submittedAt?.toISOString() ?? ''}`,
         },
         target: { feature: 'DOCUMENTATION.BL_DRAFT', audience: 'TEAM' },
@@ -150,7 +150,7 @@ export function notifyAgentQuote(tenantId: bigint, quoteId: bigint, inquiryId: b
         kind: 'AGENT_QUOTE',
         title: `Agent quote: ${inquiry.code}`,
         body: `${quote?.agent.name ?? 'An agent'} quoted for ${inquiry.customer.name}.`,
-        url: '/sales/inquiry',
+        url: recordInList('/sales/inquiry', inquiry.code),
         dedupeKey: `AGENT_QUOTE:${quoteId.toString()}`,
       },
       target: {
@@ -182,7 +182,7 @@ export function notifyInquiryAssigned(
         kind: 'INQUIRY_ASSIGNED',
         title: `New inquiry for you: ${inquiry.customerName}`,
         body: `${inquiry.code}, ${inquiry.polName} to ${inquiry.podName}.`,
-        url: '/sales/inquiry',
+        url: recordInList('/sales/inquiry', inquiry.code),
         dedupeKey: `INQUIRY_ASSIGNED:${inquiry.id}:${inquiry.salesmanId ?? ''}`,
       },
       target: { feature: 'SALES.INQUIRY', audience: 'OWNER', ownerEmployeeIds: [salesmanId] },
@@ -202,7 +202,7 @@ export function notifyTaDaSubmitted(tenantId: bigint, actorId: bigint, claim: Ta
         kind: 'TA_DA_SUBMITTED',
         title: `TA/DA to approve: ${claim.employeeName}`,
         body: `${claim.code}, ${amountOf(claim)}. ${claim.purpose}`,
-        url: '/accounts/ta-da',
+        url: `/accounts/ta-da/${claim.id}`,
         dedupeKey: `TA_DA_SUBMITTED:${claim.id}:${claim.submittedAt ?? ''}`,
       },
       target: { feature: 'ACCOUNTS.TA_DA', audience: 'TEAM', alsoRequires: 'ACCOUNTS.TA_DA.APPROVE' },
@@ -229,7 +229,7 @@ export function notifyTaDaDecided(tenantId: bigint, actorId: bigint, claim: TaDa
       draft: {
         kind: 'TA_DA_DECIDED',
         ...wording,
-        url: '/accounts/ta-da',
+        url: `/accounts/ta-da/${claim.id}`,
         dedupeKey: `TA_DA_DECIDED:${claim.id}:${claim.status}:${at ?? ''}`,
       },
       target: { feature: 'ACCOUNTS.TA_DA', audience: 'OWNER', ownerEmployeeIds: [BigInt(claim.employeeId)] },

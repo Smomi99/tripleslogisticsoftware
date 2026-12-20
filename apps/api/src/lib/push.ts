@@ -10,8 +10,8 @@ import { withTenant } from './tenant-client';
  *
  * The bell is the record; push is only the tap on the shoulder. A notification
  * marked instant is claimed by this worker and sent to every device its person
- * has turned push on for. Date reminders are not instant: they wait for the
- * morning summary (lib/reminders.ts), which is.
+ * has turned push on for. Date reminders are made waiting and released once
+ * the day's run is done (lib/reminders.ts), each as its own push.
  *
  * Without push keys (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY) nothing leaves the
  * server and every claimed row is marked SKIPPED, so a developer machine never

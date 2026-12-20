@@ -907,9 +907,12 @@ they did themselves. Staff only: agents and customers get no bell yet. Each pers
 a group (`NOTIFICATION_TOPICS` in `@ff/shared`); off means not made, neither bell nor push.
 
 **Date reminders** (`lib/reminders.ts`) are made once a day from **9:00 in the workspace's own
-time zone** (until 18:00; after that, tomorrow), and each person gets **one push, the morning
-summary**, counting them; the reminders themselves are in the bell. A reminder found later the
-same day (a restart) is pushed on its own. Each has a dedupe key — kind, record, day — so running
+time zone** (until 18:00; after that, tomorrow). **Each is its own push, and a tap opens the record
+it names, never a list** (owner, 2026-12-20): its own page (a booking, a quotation, a TA/DA claim),
+or else its list searched to its code (`recordInList` in `lib/notify.ts`; every list reads `?search=`
+from the link, `lib/use-linked-search.ts`). A reminder that counts several records (rates ending,
+shipments to invoice, claims waiting) opens the record when there is one, the list when there are
+more. The bell and the instant alerts open the same way. Each has a dedupe key — kind, record, day — so running
 twice, or two API containers, tells nobody twice. No cron: the API runs it.
 
 | Reminder | When | Who |

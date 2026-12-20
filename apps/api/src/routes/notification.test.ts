@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * Notifications (owner request, 2026-12-17): the 9:00 reminders, who they
- * reach, the morning summary, the push queue without keys, and the bell's
+ * reach, where each opens, one push each, the push queue without keys, and the bell's
  * endpoints — through the same code the server runs.
  *
  * Workspace A (Asia/Dhaka) has:
@@ -175,16 +175,16 @@ describe('the 9:00 reminders', () => {
     expect(made.reminders).toBe(4);
 
     const sales = await rowsOf(A.tenantId, A.sales.id);
-    const salesKinds = sales.filter((r) => r.kind !== 'MORNING_SUMMARY').map((r) => r.kind).sort();
+    const salesKinds = sales.map((r) => r.kind).sort();
     expect(salesKinds).toEqual(['LEAD_FOLLOWUP_DUE', 'LEAD_FOLLOWUP_OVERDUE']);
     expect(sales.find((r) => r.kind === 'LEAD_FOLLOWUP_DUE')?.title).toBe('Follow up today: Due Today A');
 
     // The superadmin can open every screen but owns no lead: follow-ups are
     // personal. The TA/DA queue is a team list, so it does reach them.
-    const boss = (await rowsOf(A.tenantId, A.boss.id)).filter((r) => r.kind !== 'MORNING_SUMMARY');
+    const boss = await rowsOf(A.tenantId, A.boss.id);
     expect(boss.map((r) => r.kind)).toEqual(['TA_DA_WAITING']);
 
-    const approver = (await rowsOf(A.tenantId, A.approver.id)).filter((r) => r.kind !== 'MORNING_SUMMARY');
+    const approver = await rowsOf(A.tenantId, A.approver.id);
     expect(approver.map((r) => r.kind)).toEqual(['TA_DA_WAITING']);
     expect(approver[0]?.title).toBe('1 TA/DA claim waiting for approval');
 
@@ -192,32 +192,33 @@ describe('the 9:00 reminders', () => {
     expect(await rowsOf(A.tenantId, A.clerk.id)).toEqual([]);
   });
 
-  it('pushes one morning summary per person, and lists the reminders, not the summary', async () => {
-    const summary = (await rowsOf(A.tenantId, A.sales.id)).filter((r) => r.kind === 'MORNING_SUMMARY');
-    expect(summary).toHaveLength(1);
-    expect(summary[0]).toMatchObject({ instant: true, pushStatus: 'PENDING', title: 'Today: 2 reminders', topic: 'SUMMARY' });
-    expect(summary[0]?.readAt).not.toBeNull();
-    const reminders = (await rowsOf(A.tenantId, A.sales.id)).filter((r) => r.kind !== 'MORNING_SUMMARY');
-    expect(reminders.every((r) => r.pushStatus === 'IN_SUMMARY' && !r.instant)).toBe(true);
+  it('pushes each reminder on its own, opening the record it names', async () => {
+    const sales = await rowsOf(A.tenantId, A.sales.id);
+    // No summary: every reminder is its own push.
+    expect(sales.some((r) => r.kind === 'MORNING_SUMMARY')).toBe(false);
+    expect(sales.every((r) => r.instant && r.pushStatus === 'PENDING')).toBe(true);
 
-    // One reminder: the summary is that reminder, and opens its screen.
-    const single = (await rowsOf(A.tenantId, A.approver.id)).find((r) => r.kind === 'MORNING_SUMMARY');
-    expect(single).toMatchObject({ title: 'Today’s reminder', body: '1 TA/DA claim waiting for approval', url: '/accounts/ta-da' });
+    // A lead has no page of its own: its list, searched to its code.
+    expect(sales.find((r) => r.kind === 'LEAD_FOLLOWUP_DUE')?.url).toBe('/sales/sales-lead-followup?search=SL-A1');
+    // One TA/DA claim opens on its own page.
+    const claim = await owner.taDaClaim.findFirstOrThrow({ where: { tenantId: A.tenantId } });
+    const single = (await rowsOf(A.tenantId, A.approver.id)).find((r) => r.kind === 'TA_DA_WAITING');
+    expect(single?.url).toBe(`/accounts/ta-da/${claim.id.toString()}`);
   });
 
   it('makes nothing twice: a second run the same day adds no row', async () => {
     const before = await owner.notification.count({ where: { tenantId: A.tenantId } });
     const again = await runReminders(A.tenantId, ZONE);
-    expect(again).toEqual({ reminders: 0, summaries: 0 });
+    expect(again).toEqual({ reminders: 0, pushed: 0 });
     expect(await owner.notification.count({ where: { tenantId: A.tenantId } })).toBe(before);
   });
 
-  it('pushes a reminder found after the summary on its own', async () => {
+  it('pushes a reminder found later the same day', async () => {
     await owner.salesLead.create({
       data: { tenantId: A.tenantId, code: 'SL-A4', leadDate: shift(today, -2), name: 'Late Add A', ownerId: A.employeeId, nextFollowupDate: shift(today, 0) },
     });
     const later = await runReminders(A.tenantId, ZONE);
-    expect(later).toEqual({ reminders: 1, summaries: 0 });
+    expect(later).toEqual({ reminders: 1, pushed: 1 });
     const row = (await rowsOf(A.tenantId, A.sales.id)).find((r) => r.title === 'Follow up today: Late Add A');
     expect(row).toMatchObject({ instant: true, pushStatus: 'PENDING' });
   });
@@ -272,8 +273,8 @@ describe('instant notifications', () => {
     expect(
       await owner.notification.count({ where: { instant: true, pushStatus: 'PENDING', tenantId: { in: [A.tenantId, B.tenantId] } } }),
     ).toBe(0);
-    const summary = await owner.notification.findFirstOrThrow({ where: { tenantId: A.tenantId, userId: A.sales.id, kind: 'MORNING_SUMMARY' } });
-    expect(summary.pushStatus).toBe('SKIPPED');
+    const reminder = await owner.notification.findFirstOrThrow({ where: { tenantId: A.tenantId, userId: A.sales.id, kind: 'LEAD_FOLLOWUP_DUE' } });
+    expect(reminder.pushStatus).toBe('SKIPPED');
   });
 });
 

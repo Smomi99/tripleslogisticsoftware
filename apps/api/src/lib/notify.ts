@@ -97,11 +97,21 @@ export interface NotificationDraft {
   kind: NotificationKind;
   title: string;
   body: string;
-  /** A path inside the app: "/cs/quotation/12". */
+  /**
+   * A path inside the app, opening the record itself: its own page
+   * ("/cs/quotation/12"), or its list searched to its code (`recordInList`).
+   */
   url: string;
   /** The kind, the record and the day it is about. Unique per person. */
   dedupeKey: string;
 }
+
+/**
+ * A list screen opened on one record: the list searched to its code, which
+ * every list reads from the link (apps/web lib/use-linked-search.ts). For a
+ * record with no page of its own, so a tap lands on it and not on the list.
+ */
+export const recordInList = (path: string, code: string): string => `${path}?search=${encodeURIComponent(code)}`;
 
 /** Cut to the column, so a long customer name never fails a notification. */
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
