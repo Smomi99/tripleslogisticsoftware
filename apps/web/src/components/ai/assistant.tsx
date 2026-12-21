@@ -26,6 +26,7 @@ import {
   INQUIRY_STATUS_TONE,
   type InquiryDto,
   type InquiryStatus,
+  inquiryTabOf,
   LEAD_FOLLOWUP_DUE_LABEL,
   type LeadFollowupDue,
   LEDGER_PARTY_LABEL,
@@ -63,6 +64,7 @@ import { Button } from '@/components/ui/button';
 import { Status, type StatusTone } from '@/components/ui/status';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
+import { PRICE_LIST_PATH, recordLink } from '@/lib/use-linked-search';
 import { cn } from '@/lib/utils';
 
 /*
@@ -100,7 +102,7 @@ function screenOf(plan: AssistantListPlan): Route {
     case 'BOOKING':
       return plan.shipmentType === 'AIR' ? '/cs/shipment-booking-air' : '/cs/shipment-booking-sea';
     case 'RATE':
-      return PRICE_LIST_SCREEN[plan.mode];
+      return PRICE_LIST_PATH[plan.mode];
     case 'AWAITING_INVOICE':
       return '/accounts/awaiting-freight-inv';
     case 'DEBIT_INVOICE':
@@ -111,12 +113,6 @@ function screenOf(plan: AssistantListPlan): Route {
       return '/sales/sales-lead-followup';
   }
 }
-
-const PRICE_LIST_SCREEN = {
-  SEA_FCL: '/purchase/price-list-fcl',
-  SEA_LCL: '/purchase/price-list-lcl',
-  AIR: '/purchase/price-list-air',
-} as const satisfies Record<FreightRateDto['mode'], Route>;
 
 /** Each answer card wears the colour of the module its list belongs to (§12). */
 function moduleSlugOf(topic: AssistantTopic): string | undefined {
@@ -230,8 +226,9 @@ function viewRows(plan: AssistantListPlan, data: unknown): RowView[] {
               tone: INQUIRY_STATUS_TONE[i.status],
             },
         next: i.isLapsed ? 'Lapsed: no answer in time' : (INQUIRY_NEXT[i.status] ?? null),
-        // Inquiries open in a dialog on their list; there is no page of their own.
-        href: '/sales/inquiry',
+        // No page of its own: its list, on its tab, with its View open. It may
+        // be a colleague's, so the whole team's (the server decides whose).
+        href: recordLink('/sales/inquiry', i.code, { tab: inquiryTabOf(i.status), scope: 'ALL' }),
       }));
     case 'BOOKING':
       return (data as ShipmentListRow[]).map((b) => ({
@@ -271,8 +268,8 @@ function viewRows(plan: AssistantListPlan, data: unknown): RowView[] {
             ? { label: 'Ends soon', tone: 'pending' }
             : null,
         next: null,
-        // Rates are read on their Price List; there is no page of their own.
-        href: PRICE_LIST_SCREEN[r.mode],
+        // No page of its own: its Price List row, with its local charges open.
+        href: recordLink(PRICE_LIST_PATH[r.mode], r.code),
       }));
     }
     case 'AWAITING_INVOICE':
@@ -288,7 +285,8 @@ function viewRows(plan: AssistantListPlan, data: unknown): RowView[] {
             ? { label: `Draft ${a.invoiceCode ?? ''}`.trim(), tone: 'pending' }
             : { label: 'No invoice yet', tone: 'pending' },
         next: null,
-        href: '/accounts/awaiting-freight-inv',
+        // Its row on the worklist, with its Make invoice or Edit button.
+        href: recordLink('/accounts/awaiting-freight-inv', a.bookingCode),
       }));
     case 'DEBIT_INVOICE':
       return (data as DebitInvoiceListRow[]).map((d) => ({

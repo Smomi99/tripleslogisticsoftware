@@ -39,6 +39,7 @@ import { MultiSelect } from '@/components/ui/multi-select';
 import { PageHeader } from '@/components/ui/form-layout';
 import { ConfirmDialog } from '@/components/ui/modal';
 import { RowActions } from '@/components/ui/row-actions';
+import { LinkedRecordsNote } from '@/components/ui/linked-records';
 import { Status } from '@/components/ui/status';
 import {
   ColumnScrollButtons,
@@ -48,7 +49,7 @@ import {
 } from '@/components/ui/table-scroll';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
-import { useLinkedSearch } from '@/lib/use-linked-search';
+import { useLinkedIds, useLinkedSearch } from '@/lib/use-linked-search';
 import { useIsPhone } from '@/lib/use-media-query';
 import { cn } from '@/lib/utils';
 
@@ -214,6 +215,9 @@ export function RateEntryScreen({
     setSearch(linkedSearch);
     setPage(1);
   }, [linkedSearch]);
+  // A reminder about several rates opens on just those, from page 1.
+  const linkedIds = useLinkedIds();
+  useEffect(() => setPage(1), [linkedIds]);
   const [isPending, setPending] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -283,6 +287,7 @@ export function RateEntryScreen({
       includeExpired: String(includeExpired),
     });
     if (search !== '') params.set('search', search);
+    if (linkedIds !== '') params.set('ids', linkedIds);
     if (polIds.length > 0) params.set('polIds', polIds.join(','));
     if (podIds.length > 0) params.set('podIds', podIds.join(','));
     if (carrierId !== '') params.set('carrierId', carrierId);
@@ -306,6 +311,7 @@ export function RateEntryScreen({
     carrierId,
     goodsTypeId,
     includeExpired,
+    linkedIds,
     mode,
     page,
     podIds,
@@ -1119,6 +1125,8 @@ export function RateEntryScreen({
         total on the list. Pushed to the other end and given a verb, so the two
         controls stop forming a sentence they never meant.
       */}
+      <LinkedRecordsNote noun={['rate', 'rates']} shown={isPending ? null : meta.total} />
+
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex w-full flex-col gap-1 sm:w-64">
           <span className="label-field">Search</span>

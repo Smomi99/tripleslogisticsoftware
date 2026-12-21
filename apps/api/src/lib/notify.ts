@@ -1,4 +1,4 @@
-import { NOTIFICATION_KINDS, type NotificationKind, type NotificationTopic } from '@ff/shared';
+import { LINKED_IDS_MAX, NOTIFICATION_KINDS, type NotificationKind, type NotificationTopic } from '@ff/shared';
 
 import { logger } from './logger';
 import { hasPermission, loadAccount, type ResolvedAccess, resolvePermissions } from './permissions';
@@ -112,6 +112,20 @@ export interface NotificationDraft {
  * record with no page of its own, so a tap lands on it and not on the list.
  */
 export const recordInList = (path: string, code: string): string => `${path}?search=${encodeURIComponent(code)}`;
+
+/** A notification's link fits its column (`notification.url`, VARCHAR 500). */
+const URL_MAX = 500;
+
+/**
+ * A list screen opened on the several records a reminder counts (owner,
+ * 2026-12-21): `?ids=`, which the list sends to its endpoint to show just
+ * those (`linkedIdsField` in @ff/shared). One record opens on itself instead.
+ * More than a link can hold — about ninety — opens the whole list.
+ */
+export function recordsInList(path: string, ids: readonly bigint[]): string {
+  const url = `${path}?ids=${ids.map((id) => id.toString()).join(',')}`;
+  return ids.length <= LINKED_IDS_MAX && url.length <= URL_MAX ? url : path;
+}
 
 /** Cut to the column, so a long customer name never fails a notification. */
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);

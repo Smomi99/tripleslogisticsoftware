@@ -99,7 +99,7 @@ const startOfToday = (): Date => new Date(new Date().toISOString().slice(0, 10))
  * record and no VIEW_ALL sees nothing rather than everything — failing closed
  * is the only safe direction for a visibility rule.
  */
-async function scopeClause(
+export async function scopeClause(
   db: TenantDb,
   auth: { userId: bigint; isSuperadmin: boolean; permissions: ReadonlySet<string> },
   requested: 'OWN' | 'ALL',

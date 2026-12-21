@@ -139,19 +139,22 @@ async function makeWorld(name: string, slug: string, tag: string): Promise<World
   await owner.salesLead.create({
     data: { tenantId, code: `SL-${tag}3`, leadDate: shift(today, -10), name: `Later ${tag}`, ownerId: employee.id, nextFollowupDate: shift(today, 7) },
   });
-  await owner.taDaClaim.create({
-    data: {
-      tenantId,
-      code: `TADA-${tag}1`,
-      seriesYear: 2026,
-      employeeId: employee.id,
-      claimDate: shift(today, -4),
-      purpose: 'Port visit',
-      currencyId: bdt,
-      status: 'SUBMITTED',
-      submittedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
-    },
-  });
+  // A has one claim waiting, B two: one opens on itself, two on the list of just them.
+  for (let n = 1; n <= (tag === 'B' ? 2 : 1); n++) {
+    await owner.taDaClaim.create({
+      data: {
+        tenantId,
+        code: `TADA-${tag}${n}`,
+        seriesYear: 2026,
+        employeeId: employee.id,
+        claimDate: shift(today, -4),
+        purpose: 'Port visit',
+        currencyId: bdt,
+        status: 'SUBMITTED',
+        submittedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+      },
+    });
+  }
   return world;
 }
 
@@ -387,5 +390,32 @@ describe('the bell', () => {
     // A's notification id, asked for in B, is not found.
     const aRow = [...aIds][0] as string;
     expect((await as(B, B.boss).post(`/${aRow}/read`)).status).toBe(404);
+  });
+
+  it('opens a reminder about several records on the list of just those', async () => {
+    // Run with B's reminders in the test above.
+    const claims = await owner.taDaClaim.findMany({ where: { tenantId: B.tenantId }, select: { id: true }, orderBy: { id: 'asc' } });
+    expect(claims).toHaveLength(2);
+    const row = (await rowsOf(B.tenantId, B.approver.id)).find((r) => r.kind === 'TA_DA_WAITING');
+    expect(row?.title).toBe('2 TA/DA claims waiting for approval');
+    expect(row?.url).toBe(`/accounts/ta-da?ids=${claims.map((c) => c.id.toString()).join(',')}`);
+
+    // The list, asked for those ids, shows those and nothing else.
+    const list = await request(app)
+      .get('/api/tenant/accounts/ta-da')
+      .query({ ids: claims.map((c) => c.id.toString()).join(',') })
+      .set('X-Tenant-Slug', SLUG_B)
+      .set('Authorization', `Bearer ${B.approver.token}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((r: { code: string }) => r.code).sort()).toEqual(['TADA-B1', 'TADA-B2']);
+
+    // A's ids on B's list find nothing: the filter never crosses the boundary.
+    const aClaim = await owner.taDaClaim.findFirstOrThrow({ where: { tenantId: A.tenantId }, select: { id: true } });
+    const crossed = await request(app)
+      .get('/api/tenant/accounts/ta-da')
+      .query({ ids: aClaim.id.toString() })
+      .set('X-Tenant-Slug', SLUG_B)
+      .set('Authorization', `Bearer ${B.approver.token}`);
+    expect(crossed.body.data).toEqual([]);
   });
 });

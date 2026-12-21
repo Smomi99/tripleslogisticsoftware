@@ -8,6 +8,7 @@ import {
   type NotificationDraft,
   recipientsOf,
   recordInList,
+  recordsInList,
   type Staff,
   type Target,
 } from './notify';
@@ -488,7 +489,7 @@ const RATE_SCREENS: Record<RateMode, { feature: string; url: string; label: stri
 async function rates(db: TenantDb, t: Today): Promise<Reminder[]> {
   const ending = asDate(addDays(t.day, 7));
   const ended = asDate(addDays(t.day, -1));
-  const select = { mode: true, code: true } as const;
+  const select = { id: true, mode: true, code: true } as const;
   const [soon, gone] = await Promise.all([
     db.freightRate.findMany({
       where: { deletedAt: null, isActive: true, status: 'PUBLISHED', validTo: ending },
@@ -500,10 +501,11 @@ async function rates(db: TenantDb, t: Today): Promise<Reminder[]> {
       select,
     }),
   ]);
-  /** The codes of each mode's rates: one line per mode. */
-  const byMode = (rows: readonly { mode: RateMode; code: string }[]): [RateMode, string[]][] => {
-    const out = new Map<RateMode, string[]>();
-    for (const row of rows) out.set(row.mode, [...(out.get(row.mode) ?? []), row.code]);
+  type RateRow = { id: bigint; mode: RateMode; code: string };
+  /** Each mode's rates: one line per mode. */
+  const byMode = (rows: readonly RateRow[]): [RateMode, RateRow[]][] => {
+    const out = new Map<RateMode, RateRow[]>();
+    for (const row of rows) out.set(row.mode, [...(out.get(row.mode) ?? []), row]);
     return [...out.entries()];
   };
   const target = (mode: RateMode): Target => ({
@@ -511,32 +513,34 @@ async function rates(db: TenantDb, t: Today): Promise<Reminder[]> {
     audience: 'TEAM',
     alsoRequires: `${RATE_SCREENS[mode].feature}.EDIT`,
   });
-  /** One rate opens on itself; several open the screen they are on. */
-  const urlOf = (mode: RateMode, codes: readonly string[]): string =>
-    codes.length === 1 && codes[0] !== undefined ? recordInList(RATE_SCREENS[mode].url, codes[0]) : RATE_SCREENS[mode].url;
+  /** One rate opens on itself; several open their screen showing just them. */
+  const urlOf = (mode: RateMode, found: readonly RateRow[]): string =>
+    found.length === 1 && found[0] !== undefined
+      ? recordInList(RATE_SCREENS[mode].url, found[0].code)
+      : recordsInList(RATE_SCREENS[mode].url, found.map((r) => r.id));
   return [
-    ...byMode(soon).map(([mode, codes]) => ({
+    ...byMode(soon).map(([mode, found]) => ({
       draft: {
         kind: 'RATES_ENDING' as const,
-        title: `${plural(codes.length, `${RATE_SCREENS[mode].label} rate`)} ${codes.length === 1 ? 'ends' : 'end'} in 7 days`,
+        title: `${plural(found.length, `${RATE_SCREENS[mode].label} rate`)} ${found.length === 1 ? 'ends' : 'end'} in 7 days`,
         body:
-          codes.length === 1
-            ? `${codes[0] ?? ''} is valid to ${shortDay(addDays(t.day, 7))}. Renew it before it leaves the Price List.`
+          found.length === 1
+            ? `${found[0]?.code ?? ''} is valid to ${shortDay(addDays(t.day, 7))}. Renew it before it leaves the Price List.`
             : `Valid to ${shortDay(addDays(t.day, 7))}. Renew them before they leave the Price List.`,
-        url: urlOf(mode, codes),
+        url: urlOf(mode, found),
         dedupeKey: `RATES_ENDING:${mode}:${t.day}`,
       },
       target: target(mode),
     })),
-    ...byMode(gone).map(([mode, codes]) => ({
+    ...byMode(gone).map(([mode, found]) => ({
       draft: {
         kind: 'RATES_ENDED' as const,
-        title: `${plural(codes.length, `${RATE_SCREENS[mode].label} rate`)} ended last night`,
+        title: `${plural(found.length, `${RATE_SCREENS[mode].label} rate`)} ended last night`,
         body:
-          codes.length === 1
-            ? `${codes[0] ?? ''} is off the Price List until renewed.`
+          found.length === 1
+            ? `${found[0]?.code ?? ''} is off the Price List until renewed.`
             : 'They are off the Price List until renewed.',
-        url: urlOf(mode, codes),
+        url: urlOf(mode, found),
         dedupeKey: `RATES_ENDED:${mode}:${t.day}`,
       },
       target: target(mode),
@@ -558,10 +562,11 @@ async function readyToInvoice(db: TenantDb, t: Today): Promise<Reminder[]> {
     debitInvoices: { none: { kind: 'FREIGHT', status: 'ISSUED', deletedAt: null } },
     OR: [{ advises: { some: sentBefore } }, { adviseBookings: { some: { releasedAt: null, deletedAt: null, advise: sentBefore } } }],
   };
-  const count = await db.shipment.count({ where });
+  const found = await db.shipment.findMany({ where, select: { id: true, code: true }, orderBy: { id: 'asc' } });
+  const count = found.length;
   if (count === 0) return [];
-  // One shipment opens on itself; several open the list.
-  const only = count === 1 ? await db.shipment.findFirst({ where, select: { code: true } }) : null;
+  // One shipment opens on itself; several open the list showing just them.
+  const only = count === 1 ? (found[0] ?? null) : null;
   return [
     {
       draft: {
@@ -571,7 +576,10 @@ async function readyToInvoice(db: TenantDb, t: Today): Promise<Reminder[]> {
           only === null
             ? 'Their Shipment Advise went out 3 or more days ago.'
             : `${only.code}. Its Shipment Advise went out 3 or more days ago.`,
-        url: only === null ? '/accounts/awaiting-freight-inv' : recordInList('/accounts/awaiting-freight-inv', only.code),
+        url:
+          only === null
+            ? recordsInList('/accounts/awaiting-freight-inv', found.map((s) => s.id))
+            : recordInList('/accounts/awaiting-freight-inv', only.code),
         dedupeKey: `READY_TO_INVOICE:${t.day}`,
       },
       target: { feature: 'ACCOUNTS.AWAITING_FREIGHT_INV', audience: 'TEAM' },
@@ -583,17 +591,18 @@ async function readyToInvoice(db: TenantDb, t: Today): Promise<Reminder[]> {
 async function taDaWaiting(db: TenantDb, t: Today): Promise<Reminder[]> {
   const before = new Date(t.now.getTime() - 2 * 24 * 60 * 60 * 1000);
   const where: Prisma.TaDaClaimWhereInput = { deletedAt: null, status: 'SUBMITTED', submittedAt: { lte: before } };
-  const count = await db.taDaClaim.count({ where });
+  const found = await db.taDaClaim.findMany({ where, select: { id: true }, orderBy: { id: 'asc' } });
+  const count = found.length;
   if (count === 0) return [];
-  // One claim opens on its own page; several open the list.
-  const only = count === 1 ? await db.taDaClaim.findFirst({ where, select: { id: true } }) : null;
+  // One claim opens on its own page; several open the list showing just them.
+  const only = count === 1 ? (found[0] ?? null) : null;
   return [
     {
       draft: {
         kind: 'TA_DA_WAITING',
         title: `${plural(count, 'TA/DA claim')} waiting for approval`,
         body: 'Submitted 2 or more days ago.',
-        url: only === null ? '/accounts/ta-da' : `/accounts/ta-da/${only.id.toString()}`,
+        url: only === null ? recordsInList('/accounts/ta-da', found.map((c) => c.id)) : `/accounts/ta-da/${only.id.toString()}`,
         dedupeKey: `TA_DA_WAITING:${t.day}`,
       },
       target: { feature: 'ACCOUNTS.TA_DA', audience: 'TEAM', alsoRequires: 'ACCOUNTS.TA_DA.APPROVE' },

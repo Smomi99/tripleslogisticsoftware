@@ -353,7 +353,7 @@ function currencyTotals(
  * The quotations a person may see — or, with `own`, only their own even when
  * they may see everyone's: the ones they made, or sold through the inquiry.
  */
-async function scopeFor(db: TenantDb, auth: AuthContext, own = false): Promise<Prisma.QuotationWhereInput> {
+export async function scopeFor(db: TenantDb, auth: AuthContext, own = false): Promise<Prisma.QuotationWhereInput> {
   if (!own && (auth.isSuperadmin || auth.permissions.has(`${FEATURE}.VIEW_ALL`))) return {};
 
   const user = await db.user.findFirst({

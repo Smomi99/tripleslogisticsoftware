@@ -246,6 +246,8 @@ accountsRouter.get('/awaiting-freight-inv', requirePermission(`${AWAITING}.VIEW`
       // the booking here, marked Draft, so it is carried on rather than lost.
       debitInvoices: { none: { kind: 'FREIGHT', status: 'ISSUED', deletedAt: null } },
       ...(query.shipmentType === undefined ? {} : { shipmentType: query.shipmentType }),
+      // A reminder's bookings (`?ids=`): only these, those since invoiced gone.
+      ...(query.ids === undefined ? {} : { id: { in: query.ids.map(BigInt) } }),
       ...(query.search === undefined
         ? {}
         : {

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError } from './api-client';
 import { useSession } from './session';
-import { useLinkedSearch } from './use-linked-search';
+import { useLinkedIds, useLinkedSearch } from './use-linked-search';
 
 /**
  * The list mechanics every §8 master screen needs: debounced server-side
@@ -42,6 +42,8 @@ export function useMasterList<TRow, TSort extends string>(
   limit: number = DEFAULT_PAGE_SIZE,
   /** A register of documents reads newest first; master data reads A–Z. */
   defaultOrder: 'asc' | 'desc' = 'asc',
+  /** Filters the list opens with (a link's), read once. */
+  initialFilters: Record<string, string> = {},
 ): MasterListState<TRow, TSort> {
   const { authorizedList } = useSession();
 
@@ -52,12 +54,14 @@ export function useMasterList<TRow, TSort extends string>(
 
   // A link can open the list already searched (a notification's record).
   const linkedSearch = useLinkedSearch();
+  // A reminder about several records opens the list on just those.
+  const linkedIds = useLinkedIds();
   const [searchInput, setSearchInput] = useState(linkedSearch);
   const [search, setSearch] = useState(linkedSearch);
   const [page, setPage] = useState(1);
   const [sortBy, setSortBy] = useState<TSort>(defaultSort);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(defaultOrder);
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [filters, setFilters] = useState<Record<string, string>>(initialFilters);
 
   // §8: search is server-side and debounced.
   useEffect(() => {
@@ -76,6 +80,9 @@ export function useMasterList<TRow, TSort extends string>(
     setPage(1);
   }, [linkedSearch]);
 
+  // A reminder's records start on page 1: three records on page 3 is nothing.
+  useEffect(() => setPage(1), [linkedIds]);
+
   const requestIdRef = useRef(0);
 
   const reload = useCallback(async () => {
@@ -89,6 +96,7 @@ export function useMasterList<TRow, TSort extends string>(
       sortOrder,
     });
     if (search !== '') params.set('search', search);
+    if (linkedIds !== '') params.set('ids', linkedIds);
     for (const [key, value] of Object.entries(filters)) {
       if (value !== '') params.set(key, value);
     }
@@ -111,7 +119,7 @@ export function useMasterList<TRow, TSort extends string>(
     } finally {
       if (requestId === requestIdRef.current) setIsPending(false);
     }
-  }, [authorizedList, endpoint, filters, limit, page, search, sortBy, sortOrder]);
+  }, [authorizedList, endpoint, filters, limit, linkedIds, page, search, sortBy, sortOrder]);
 
   useEffect(() => {
     void reload();

@@ -277,6 +277,7 @@ function rateWhere(
     ...(query.goodsTypeId !== undefined && query.goodsTypeId !== ''
       ? { goodsTypeId: BigInt(query.goodsTypeId) }
       : {}),
+    ...(query.ids !== undefined ? { id: { in: query.ids.map(BigInt) } } : {}),
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
     // §4 rule 2: valid rates by default; expired only when explicitly asked for.

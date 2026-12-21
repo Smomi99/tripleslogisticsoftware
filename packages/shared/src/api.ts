@@ -69,6 +69,24 @@ export const listQuerySchema = z.object({
 export type ListQuery = z.infer<typeof listQuerySchema>;
 
 /**
+ * A notification's records, by id (`?ids=8,13,27`; owner, 2026-12-21): a
+ * reminder that counts several records opens its list on just those. Ids, not
+ * codes, so that ninety fit in a notification's 500-character link.
+ */
+export const LINKED_IDS_MAX = 100;
+export const linkedIdsField = z
+  .string()
+  .optional()
+  .transform((value) => {
+    if (value === undefined) return undefined;
+    const ids = value
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => /^\d{1,18}$/.test(id));
+    return ids.length > 0 ? ids.slice(0, LINKED_IDS_MAX) : undefined;
+  });
+
+/**
  * A list's From / To day (owner, 2026-11-20), or blank for no bound. A day
  * that does not parse is refused, not read as no bound.
  */

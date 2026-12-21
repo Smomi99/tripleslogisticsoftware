@@ -870,6 +870,11 @@ in the plan schema and the prompt, and its rows in `components/ai/assistant.tsx`
   dates (a booking's ETD and ETA), and its next step — a booking's own Action button
   (`shipmentAction`), a quotation's, inquiry's or invoice's status in words. Inquiries, quotations,
   bookings and debit invoices only.
+- **A result opens its record, never a list** (owner, 2026-12-21): a row opens the record's own page
+  (a quotation, booking, debit invoice), and one with no page its list opened on it (`recordLink` in
+  `lib/use-linked-search.ts`, `?open=<code>`): an inquiry on its own tab and among the whole team's (the
+  server still decides whose a person may see) with its View open; a rate on its Price List, ended rates
+  included, with its local charges open; a shipment to invoice as its one row on Awaiting Freight Inv.
 - **Cheapest** ("cheapest 40HC to Hamburg"): the Price List endpoint takes `priceTierId` — only rates
   priced for that tier, lowest sell price first, compared in the workspace's base at the rate it books
   at (`resolveRate`); a currency with no usable rate goes last. FCL needs a size, or the note asks for
@@ -911,8 +916,11 @@ time zone** (until 18:00; after that, tomorrow). **Each is its own push, and a t
 it names, never a list** (owner, 2026-12-20): its own page (a booking, a quotation, a TA/DA claim),
 or else its list searched to its code (`recordInList` in `lib/notify.ts`; every list reads `?search=`
 from the link, `lib/use-linked-search.ts`). A reminder that counts several records (rates ending,
-shipments to invoice, claims waiting) opens the record when there is one, the list when there are
-more. The bell and the instant alerts open the same way. Each has a dedupe key — kind, record, day — so running
+shipments to invoice, claims waiting) opens the record when there is one, and when there are more
+**the list showing just those** (owner, 2026-12-21): `?ids=` in the link (`recordsInList`), which the
+list sends to its endpoint (`linkedIdsField` in `@ff/shared`), under a note saying so, how many have
+been dealt with since, and **Show all**. Ids, not codes, so about ninety fit the link's 500
+characters; more opens the whole list. The bell and the instant alerts open the same way. Each has a dedupe key — kind, record, day — so running
 twice, or two API containers, tells nobody twice. No cron: the API runs it.
 
 | Reminder | When | Who |
@@ -984,3 +992,36 @@ close. Closing early says where to find it again (the Tour button). Code: `compo
   it, so it shows once more on a new device. Staff only: agents and customers have no tours, like
   the bell.
 - A tour only points and explains. The page under it cannot be clicked, and nothing is saved.
+
+---
+
+## 17. UNIVERSAL SEARCH (owner request, 2026-12-21)
+
+**The top bar's box finds a record by any number or name people know it by**, and any screen of
+the menu. A box from `xl` up, an icon below it; Ctrl K / ⌘ K, or "/" outside a text field, from
+any screen. From `sm` up a panel near the top of the screen; on a phone a bottom sheet.
+Code: `components/shell/universal-search.tsx`, `GET /api/tenant/search?q=` (`routes/search.route.ts`),
+the contract in `search.ts` in `@ff/shared`.
+
+| Group | Found by | Opens |
+|---|---|---|
+| Shipments | booking code, quotation code, customer, exporter; **HBL / HAWB, MBL / MAWB, agent's HBL** (Shipment Advise, also through a combined advise), **container no.** (load plan, also a consolidated one), **carrier booking no.** (schedule), an import's HBL (IGM Submission) | the booking's page |
+| Rates | as the Price List's own search, ended rates included | its Price List, on that rate |
+| Inquiries · Quotations · Debit invoices | code, customer (a quotation also by its inquiry's code, an invoice by its booking's or quotation's) | the record (an inquiry's View, on its tab, among the whole team's) |
+| Customers · Agents · Carriers · Vendors | name, short name, code | the list on it (a customer's or agent's details open) |
+| Screens | words of the menu label, its section or its module | the screen |
+
+- **Search never shows what its list would not.** A group is searched only for someone holding
+  its list's VIEW (each Price List its own), with that list's own row scope — the same
+  `scopeFor` / `scopeClause` the Booking List, Quotation List and Live Inquiry call — so a
+  salesperson without VIEW_ALL finds their own. Carriers as the Carrier list reads them: the
+  shared ones too, less one the workspace has replaced. Screens by the sidebar's own rule. Someone
+  who may search no list gets the screens alone (the API refuses them). Staff only.
+- A shipment found by another number says which (**MBL MBL-8**, **Container TGHU7654320**), and an
+  air booking's bills read HAWB and MAWB.
+- Five per group, exact matches first; more is "type more to narrow". At least 2 characters.
+- Read-only, and nothing is stored or logged beyond the ordinary request log. The test is the
+  two-tenant isolation test §7A rule 4 requires (`search.test.ts`: both workspaces hold the same
+  HBL, MBL, container and carrier booking numbers).
+- A new group is a line in `SEARCH_GROUPS`, its query in the route, and its link and status in
+  the component.

@@ -430,7 +430,7 @@ async function writeCommodities(
  * with it, the team's. Someone with no employee record still sees their own,
  * which fails closed in the only direction a visibility rule safely can.
  */
-async function scopeFor(
+export async function scopeFor(
   db: TenantDb,
   auth: { userId: bigint; isSuperadmin: boolean; permissions: ReadonlySet<string> },
   requested: 'OWN' | 'ALL' = 'ALL',
