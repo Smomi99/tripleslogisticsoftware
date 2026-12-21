@@ -210,6 +210,8 @@ function listWhere(query: ReturnType<typeof taDaListQuerySchema.parse>): Prisma.
   const needle = query.search;
   return {
     deletedAt: null,
+    // A reminder's claims (`?ids=`): only these.
+    ...(query.ids === undefined ? {} : { id: { in: query.ids.map(BigInt) } }),
     ...(query.status === undefined ? {} : { status: query.status }),
     ...(needle === undefined
       ? {}

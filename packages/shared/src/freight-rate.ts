@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { listQuerySchema } from './api';
+import { linkedIdsField, listQuerySchema } from './api';
 import { RATE_MODES, type RateMode } from './rate-lookups';
 
 /**
@@ -320,6 +320,8 @@ export const freightRateListQuerySchema = listQuerySchema.extend({
   podIds: idListField,
   carrierId: optionalIdField,
   goodsTypeId: optionalIdField,
+  /** A reminder's rates (`?ids=`): only these. */
+  ids: linkedIdsField,
   status: z.enum(RATE_STATUSES).optional(),
   /**
    * §4 rule 2: valid rates only, unless the user explicitly asks otherwise.

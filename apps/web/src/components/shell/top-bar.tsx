@@ -1,7 +1,7 @@
 'use client';
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ChevronDown, Compass, Menu, Search } from 'lucide-react';
+import { ChevronDown, Compass, Menu } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
 import { AssistantButton } from '@/components/ai/assistant';
@@ -18,11 +18,13 @@ import {
   MODULE_LABEL,
   moduleForPath,
 } from './nav-config';
+import { UniversalSearch } from './universal-search';
 
 /*
  * The top bar: 56px, surface, 1px --line beneath, and a 3px stripe in the
  * current module's colour along its top edge.
- * Layout is [menu] · breadcrumb · [search] · [workspace] · [user].
+ * Layout is [menu] · breadcrumb · [tour] [ask] [bell] [search] · [workspace] · [user].
+ * The search is a box from xl up, an icon below it (universal-search.tsx).
  * The menu button shows below lg, where the sidebar becomes a drawer.
  */
 
@@ -112,18 +114,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
         <AssistantButton />
         <NotificationBell />
 
-        <div className="relative hidden xl:block">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-steel"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            placeholder="Search"
-            aria-label="Search"
-            className="h-9 w-56 rounded-full border border-line bg-paper pl-8 pr-3 text-body text-hull transition-colors duration-[120ms] focus:bg-surface focus:outline-2 focus:outline-offset-0 focus:outline-harbour"
-          />
-        </div>
+        <UniversalSearch />
 
         <span className="hidden items-center gap-1.5 rounded-full border border-line px-2.5 py-1 md:flex">
           <span className="text-cell text-steel">Workspace</span>

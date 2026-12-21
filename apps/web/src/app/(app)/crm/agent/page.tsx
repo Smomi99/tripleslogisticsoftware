@@ -16,9 +16,13 @@ import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
 
 import { AgentDetailDrawer } from './agent-detail-drawer';
+import { useOpenLinkedRow } from '@/lib/use-linked-search';
 import { useMasterList } from '@/lib/use-master-list';
 
 /** CRM → Agent (CLAUDE.md §6, §8). */
+/** The link's `?open=` code is the record's own. */
+const codeOf = (row: AgentDto) => row.code;
+
 const ENDPOINT = '/api/tenant/crm/agents';
 
 export default function AgentPage() {
@@ -27,6 +31,8 @@ export default function AgentPage() {
 
   /** The agent whose details are open. Read-only; editing is its own route. */
   const [viewing, setViewing] = useState<AgentDto | null>(null);
+  // A search result or a notification names one record: open it (owner, 2026-12-21).
+  useOpenLinkedRow(list.rows, codeOf, setViewing);
   const [toToggle, setToToggle] = useState<AgentDto | null>(null);
   const [isToggling, setToggling] = useState(false);
   // CR-002. Deactivate retires a record that was real; Delete removes one

@@ -515,6 +515,11 @@ export const INQUIRY_TAB_STATUSES: Record<InquiryTab, readonly InquiryStatus[]> 
   CLOSED: ['LOST', 'EXPIRED', 'CANCELLED'],
 };
 
+/** The tab an inquiry of this status is listed under. */
+export function inquiryTabOf(status: InquiryStatus): InquiryTab {
+  return INQUIRY_TABS.find((tab) => INQUIRY_TAB_STATUSES[tab].includes(status)) ?? 'ACTIVE';
+}
+
 /** How many inquiries each tab holds under the list's other filters. */
 export type InquiryTabCountsDto = Record<InquiryTab, number>;
 

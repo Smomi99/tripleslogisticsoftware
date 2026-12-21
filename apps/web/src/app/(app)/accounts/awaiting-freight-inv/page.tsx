@@ -18,6 +18,7 @@ import { Input, Select } from '@/components/ui/field';
 import { PageHeader } from '@/components/ui/form-layout';
 import { Status } from '@/components/ui/status';
 import { useSession } from '@/lib/session';
+import { LinkedRecordsNote } from '@/components/ui/linked-records';
 import { useMasterList } from '@/lib/use-master-list';
 
 /**
@@ -128,6 +129,8 @@ export default function AwaitingFreightInvPage() {
           </Select>
         </div>
       </div>
+
+      <LinkedRecordsNote noun={['shipment', 'shipments']} shown={list.isPending ? null : list.meta.total} />
 
       {list.error !== null && (
         <p role="alert" className="rounded-manifest border border-alert/30 bg-alert/5 px-3 py-2 text-body text-alert">

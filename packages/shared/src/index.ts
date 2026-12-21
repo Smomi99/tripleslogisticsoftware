@@ -52,6 +52,7 @@ export * from './pre-alert';
 export * from './rate-lookups';
 export * from './role';
 export * from './sales-lead';
+export * from './search';
 export * from './clp';
 export * from './iso6346';
 export * from './shipment';

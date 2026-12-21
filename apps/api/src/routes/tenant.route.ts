@@ -66,6 +66,7 @@ import { notificationSettingRouter } from './notification-setting.route';
 import { businessProfileRouter } from './business-profile.route';
 import { overviewRouter } from './overview.route';
 import { rateLookupRouter } from './rate-lookup.route';
+import { searchRouter } from './search.route';
 import { vendorRouter } from './vendor.route';
 import { userRouter } from './user.route';
 import { vesselRouter } from './vessel.route';
@@ -196,6 +197,7 @@ tenantRouter.use('/admin', adminRouter);
 // The Overview — the first screen after sign-in. Each of its sections is
 // guarded by the permission of the screen whose figure it repeats.
 tenantRouter.use('/overview', overviewRouter);
+tenantRouter.use('/search', searchRouter);
 
 // The Assistant: a question becomes a search on one list; it reads no rows.
 tenantRouter.use('/assistant', assistantRouter);

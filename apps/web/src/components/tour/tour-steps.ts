@@ -74,6 +74,11 @@ export const DASHBOARD_TOUR: readonly TourStep[] = [
     body: 'What needs you today, counted from your own lists: follow-ups due, quotations waiting, shipments ready to invoice.',
   },
   {
+    target: 'search',
+    title: 'Search everything',
+    body: 'Type a number or a name to find it: a shipment by its HBL, MBL, container or carrier booking number, a rate, an inquiry, a quotation, an invoice, a customer, agent, carrier or vendor, or any screen of the menu. Press Ctrl K (⌘ K on a Mac) from any screen.',
+  },
+  {
     target: 'bell',
     title: 'Notifications',
     body: 'Reminders and updates about your own work arrive here: follow-ups due, cut-offs, customer replies. Reminders come at 9:00 each morning. On the Notifications page you can have them sent to your phone too.',

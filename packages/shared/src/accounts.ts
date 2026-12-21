@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { DAY_RANGE_ORDER_ISSUE, dayRangeInOrder, listDay, listQuerySchema } from './api';
+import { DAY_RANGE_ORDER_ISSUE, dayRangeInOrder, linkedIdsField, listDay, listQuerySchema } from './api';
 import { type LoadingType, SHIPMENT_TYPES, type ShipmentType } from './inquiry';
 import type { ShipmentStatus } from './shipment';
 
@@ -286,6 +286,7 @@ export const awaitingFreightInvQuerySchema = listQuerySchema.extend({
   shipmentType: z.enum(SHIPMENT_TYPES).optional(),
   stage: z.enum(AWAITING_STAGES).optional(),
   sortBy: z.enum(AWAITING_SORT_FIELDS).optional(),
+  ids: linkedIdsField,
 });
 
 export const DEBIT_INVOICE_SORT_FIELDS = ['code', 'customer', 'invoiceDate', 'amount'] as const;

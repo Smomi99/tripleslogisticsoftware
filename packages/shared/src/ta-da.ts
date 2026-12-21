@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { listQuerySchema } from './api';
+import { linkedIdsField, listQuerySchema } from './api';
 
 /**
  * Accounts → TA/DA (Menu M17) — Travel Allowance / Daily Allowance claims.
@@ -99,6 +99,7 @@ export const TA_DA_SORT_FIELDS = ['code', 'claimDate', 'amount'] as const;
 export const taDaListQuerySchema = listQuerySchema.extend({
   status: z.enum(TA_DA_STATUSES).optional(),
   sortBy: z.enum(TA_DA_SORT_FIELDS).optional(),
+  ids: linkedIdsField,
 });
 
 // ------------------------------------------------------------------- DTOs

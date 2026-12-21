@@ -26,9 +26,13 @@ import { useSession } from '@/lib/session';
 
 import { CustomerDetailDrawer } from './customer-detail-drawer';
 import { CustomerGroupForm } from './customer-group-form';
+import { useOpenLinkedRow } from '@/lib/use-linked-search';
 import { useMasterList } from '@/lib/use-master-list';
 
 /** CRM → Customer (CLAUDE.md §6, §8). */
+/** The link's `?open=` code is the record's own. */
+const codeOf = (row: CustomerDto) => row.code;
+
 const ENDPOINT = '/api/tenant/crm/customers';
 /** Custom groups (owner, 2026-11-01). */
 const GROUPS = '/api/tenant/crm/customer-groups';
@@ -69,6 +73,8 @@ export default function CustomerPage() {
 
   /** The customer whose details are open. Read-only; editing is its own route. */
   const [viewing, setViewing] = useState<CustomerDto | null>(null);
+  // A search result or a notification names one record: open it (owner, 2026-12-21).
+  useOpenLinkedRow(list.rows, codeOf, setViewing);
   const [toToggle, setToToggle] = useState<CustomerDto | null>(null);
   const [isToggling, setToggling] = useState(false);
   // CR-002. Deactivate retires a record that was real; Delete removes one

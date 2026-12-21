@@ -17,8 +17,8 @@ import {
   SHIPMENT_TYPES,
 } from '@ff/shared';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,7 @@ import { Modal } from '@/components/ui/modal';
 import { Status } from '@/components/ui/status';
 import { Tabs } from '@/components/ui/tabs';
 import { useSession } from '@/lib/session';
+import { useOpenLinkedRow } from '@/lib/use-linked-search';
 import { useMasterList } from '@/lib/use-master-list';
 
 import { AgentQuoteDrawer } from './agent-quote-drawer';
@@ -63,6 +64,10 @@ interface InquiryOptions {
 
 const SHIPMENT_LABEL: Record<string, string> = { SEA: 'Sea', AIR: 'Air' };
 
+const isInquiryTab = (value: string | null): value is InquiryTab =>
+  (INQUIRY_TABS as readonly (string | null)[]).includes(value);
+const inquiryCode = (inquiry: InquiryDto): string => inquiry.code;
+
 /** §5.5's "Required Container" column, from the §5.4 volume grid. */
 function requiredVolume(inquiry: InquiryDto): string {
   if (inquiry.volumes.length === 0) return '—';
@@ -85,12 +90,19 @@ export default function InquiryListPage() {
    * quoted), Won, and Lost & closed (lost, expired, cancelled) — and the
    * most recent inquiry first.
    */
-  const [tab, setTab] = useState<InquiryTab>('ACTIVE');
+  // A link to one inquiry (the Assistant's) names the tab it is listed under,
+  // and asks for the whole team's: it may be a colleague's. The server still
+  // decides whose a person may see.
+  const linkParams = useSearchParams();
+  const linkedTab = linkParams.get('tab');
+  const linkedAll = linkParams.get('scope') === 'ALL';
+  const [tab, setTab] = useState<InquiryTab>(isInquiryTab(linkedTab) ? linkedTab : 'ACTIVE');
   const list = useMasterList<InquiryDto, InquirySortField>(
     `/api/tenant/sales/inquiries?tab=${tab}`,
     'inquiryDate',
     undefined,
     'desc',
+    linkedAll ? { scope: 'ALL' } : {},
   );
   // Each tab's count under the other filters, refreshed whenever the list is.
   const [tabCounts, setTabCounts] = useState<InquiryTabCountsDto | null>(null);
@@ -121,8 +133,22 @@ export default function InquiryListPage() {
     // A status belongs to one tab, so it does not travel; the page starts again.
     list.setFilter('status', '');
   }
+  // A later link while the list is open (another answer's inquiry tapped).
+  const { setFilter } = list;
+  const linkKey = linkParams.toString();
+  const linkShown = useRef(linkKey);
+  useEffect(() => {
+    if (linkKey === linkShown.current) return;
+    linkShown.current = linkKey;
+    if (!isInquiryTab(linkedTab)) return;
+    setTab(linkedTab);
+    setFilter('status', '');
+    if (linkedAll) setFilter('scope', 'ALL');
+  }, [linkKey, linkedTab, linkedAll, setFilter]);
   const [options, setOptions] = useState<InquiryOptions | null>(null);
   const [viewing, setViewing] = useState<InquiryDto | null>(null);
+  // A link to one inquiry opens it in its View, as the row's View button does.
+  useOpenLinkedRow(list.rows, inquiryCode, can('SALES.INQUIRY.VIEW') ? setViewing : null);
   const [followingUp, setFollowingUp] = useState<InquiryDto | null>(null);
   const [carrierPosition, setCarrierPosition] = useState<InquiryDto | null>(null);
   const [agentQuotes, setAgentQuotes] = useState<InquiryDto | null>(null);

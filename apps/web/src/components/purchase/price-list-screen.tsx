@@ -20,6 +20,7 @@ import { MultiSelect } from '@/components/ui/multi-select';
 import { ColumnScrollButtons, PINNED_START_EDGE, useHorizontalScroll } from '@/components/ui/table-scroll';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
+import { useLinkedRecord, useLinkedSearch, useOpenLinkedRow } from '@/lib/use-linked-search';
 import { useIsPhone } from '@/lib/use-media-query';
 import { cn } from '@/lib/utils';
 
@@ -92,6 +93,8 @@ function boughtFrom(
   return parts.join(String.fromCharCode(10));
 }
 
+const rateCode = (rate: FreightRateDto): string => rate.code;
+
 export function PriceListScreen({
   mode,
   feature,
@@ -133,13 +136,33 @@ export function PriceListScreen({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isExporting, setExporting] = useState(false);
 
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  // A link to one rate (the Assistant's) opens the list searched to its code,
+  // ended rates included, so it is found whatever its validity.
+  const linkedSearch = useLinkedSearch();
+  const linkedRecord = useLinkedRecord();
+  const [searchInput, setSearchInput] = useState(linkedSearch);
+  const [search, setSearch] = useState(linkedSearch);
   const [polIds, setPolIds] = useState<string[]>([]);
   const [podIds, setPodIds] = useState<string[]>([]);
   const [carrierId, setCarrierId] = useState('');
   const [goodsTypeId, setGoodsTypeId] = useState('');
-  const [includeExpired, setIncludeExpired] = useState(false);
+  const [includeExpired, setIncludeExpired] = useState(linkedRecord !== '');
+
+  // A later link while the list is open: that rate, whatever was filtered.
+  const linkShown = useRef(linkedSearch);
+  useEffect(() => {
+    if (linkedSearch === linkShown.current) return;
+    linkShown.current = linkedSearch;
+    if (linkedSearch === '') return;
+    setSearchInput(linkedSearch);
+    setSearch(linkedSearch);
+    setPolIds([]);
+    setPodIds([]);
+    setCarrierId('');
+    setGoodsTypeId('');
+    if (linkedRecord !== '') setIncludeExpired(true);
+    setPage(1);
+  }, [linkedSearch, linkedRecord]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -252,6 +275,11 @@ export function PriceListScreen({
 
   function toggleCharges(rateId: string): void {
     setCharges((open) => (open === rateId ? null : rateId));
+  }
+  // The linked rate's local charges open, so the whole rate is in view.
+  useOpenLinkedRow(rates, rateCode, openLinkedCharges);
+  function openLinkedCharges(rate: FreightRateDto): void {
+    if (rate.localCharges.length > 0) setCharges(rate.id);
   }
 
   return (
