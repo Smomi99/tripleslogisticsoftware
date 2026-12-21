@@ -550,17 +550,27 @@ export interface EfrGroupTag {
  * Cancelled is the one status nothing follows (§5.1), so it is the only one
  * set aside. REJECTED goes back to a new proposal and SHORT_CLOSED is cargo
  * that did ship, so both stay Active.
+ *
+ * Completed (owner, 2026-12-21) holds the same statuses as Active and parts
+ * from it on the invoice: a booking a debit invoice has been made for —
+ * freight or other, draft or issued — is Completed; one whose invoices were
+ * all cancelled is Active again.
  */
-export const SHIPMENT_LIST_TABS = ['ACTIVE', 'CANCELLED'] as const;
+export const SHIPMENT_LIST_TABS = ['ACTIVE', 'COMPLETED', 'CANCELLED'] as const;
 export type ShipmentListTab = (typeof SHIPMENT_LIST_TABS)[number];
 
 export const SHIPMENT_LIST_TAB_LABEL: Record<ShipmentListTab, string> = {
   ACTIVE: 'Active',
+  COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 };
 
+const NOT_CANCELLED = SHIPMENT_STATUSES.filter((s) => s !== 'CANCELLED');
+
+/** Each tab's statuses, for its status filter; Active and Completed part on the invoice. */
 export const SHIPMENT_LIST_TAB_STATUSES: Record<ShipmentListTab, readonly ShipmentStatus[]> = {
-  ACTIVE: SHIPMENT_STATUSES.filter((s) => s !== 'CANCELLED'),
+  ACTIVE: NOT_CANCELLED,
+  COMPLETED: NOT_CANCELLED,
   CANCELLED: ['CANCELLED'],
 };
 

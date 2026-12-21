@@ -459,6 +459,25 @@ export async function scopeFor(
  * the same table the API guards transitions with. A column the server sent
  * would be the server deciding what the operator may do next.
  */
+/** A debit invoice made for the booking, freight or other, draft or issued: a cancelled one is none. */
+const INVOICE_MADE: Prisma.DebitInvoiceWhereInput = { deletedAt: null, status: { not: 'CANCELLED' } };
+
+/**
+ * One tab of the Booking List. Active and Completed share their statuses and
+ * part on the invoice (owner, 2026-12-21): Completed once one is made.
+ */
+function tabWhere(tab: ShipmentListTab): Prisma.ShipmentWhereInput {
+  const statuses: Prisma.ShipmentWhereInput = { status: { in: [...SHIPMENT_LIST_TAB_STATUSES[tab]] } };
+  switch (tab) {
+    case 'ACTIVE':
+      return { ...statuses, debitInvoices: { none: INVOICE_MADE } };
+    case 'COMPLETED':
+      return { ...statuses, debitInvoices: { some: INVOICE_MADE } };
+    case 'CANCELLED':
+      return statuses;
+  }
+}
+
 /**
  * The list's filters as a where clause, for the list and its tab counts alike,
  * so a tab's count is the number of rows the tab shows. `withStatus` false
@@ -480,9 +499,7 @@ async function bookingListWhere(
   // The tab's statuses and the status filter both apply: a status from
   // another tab narrows the tab to nothing rather than escaping it.
   const statuses: Prisma.ShipmentWhereInput[] = [];
-  if (withStatus && query.tab !== undefined) {
-    statuses.push({ status: { in: [...SHIPMENT_LIST_TAB_STATUSES[query.tab]] } });
-  }
+  if (withStatus && query.tab !== undefined) statuses.push(tabWhere(query.tab));
   if (withStatus && query.status !== undefined) statuses.push({ status: query.status });
 
   const from = query.fromDate === undefined || query.fromDate === '' ? null : query.fromDate;
@@ -647,9 +664,10 @@ shipmentRouter.get('/bookings', requirePermission(`${FEATURE}.VIEW`), async (req
 });
 
 /**
- * GET /bookings/tab-counts — how many bookings the Active and Cancelled tabs
- * hold under the list's other filters: the mode, the search, the dates, whose.
- * The status filter is left out, as it is a choice within one tab.
+ * GET /bookings/tab-counts — how many bookings the Active, Completed and
+ * Cancelled tabs hold under the list's other filters: the mode, the search,
+ * the dates, whose. The status filter is left out, as it is a choice within
+ * one tab. Each count is the tab's own where clause, so it is what the tab lists.
  *
  * Registered before /bookings/:id so "tab-counts" is not read as an id.
  */
@@ -657,17 +675,13 @@ shipmentRouter.get('/bookings/tab-counts', requirePermission(`${FEATURE}.VIEW`),
   const auth = req.auth!;
   const query = shipmentListQuerySchema.parse(req.query);
 
-  const counts = await withTenant(auth.tenantId, async (db) => {
+  const data = await withTenant(auth.tenantId, async (db): Promise<ShipmentTabCountsDto> => {
     const zone = await tenantZoneOf(db, auth.tenantId);
     const where = await bookingListWhere(db, auth, query, zone, false);
-    return db.shipment.groupBy({ by: ['status'], where, _count: { _all: true } });
+    const inTab = (tab: ShipmentListTab) => db.shipment.count({ where: { AND: [where, tabWhere(tab)] } });
+    const [ACTIVE, COMPLETED, CANCELLED] = await Promise.all([inTab('ACTIVE'), inTab('COMPLETED'), inTab('CANCELLED')]);
+    return { ACTIVE, COMPLETED, CANCELLED };
   });
-
-  const inTab = (tab: ShipmentListTab): number =>
-    counts
-      .filter((c) => SHIPMENT_LIST_TAB_STATUSES[tab].includes(c.status))
-      .reduce((n, c) => n + c._count._all, 0);
-  const data: ShipmentTabCountsDto = { ACTIVE: inTab('ACTIVE'), CANCELLED: inTab('CANCELLED') };
 
   const payload: ApiSuccess<ShipmentTabCountsDto> = { success: true, data };
   res.json(payload);
