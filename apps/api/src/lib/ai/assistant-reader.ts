@@ -60,7 +60,7 @@ import { readRecordCode, type RecordCode } from './record-code';
 const NONE = 'NONE';
 
 /** A list's tabs, by the one word the model uses for them. */
-const GROUPS = ['ACTIVE', 'WON', 'CLOSED', 'CANCELLED'] as const;
+const GROUPS = ['ACTIVE', 'WON', 'CLOSED', 'COMPLETED', 'CANCELLED'] as const;
 
 /** Every status word any list knows; which list it belongs to is checked in code. */
 const STATUS_WORDS = [
@@ -115,7 +115,7 @@ function topicPrompt(topic: AssistantTopic, rateModes: readonly RateMode[]): str
     case 'INQUIRY':
       return "- INQUIRY: customers' requests for a price (Live Inquiry). group: ACTIVE (still being worked), WON, CLOSED (lost, expired or cancelled). status: OPEN (new, nothing done yet), RFQ_SENT (sent to agents, waiting for their prices), PRICED (a rate covers it, ready to quote), QUOTED (quoted, waiting for the customer), WON, LOST, EXPIRED, CANCELLED. Use group for a broad question (\"open inquiries\" is ACTIVE) and status for a precise one. shipmentType. origin, destination, salesperson. fromDate and toDate: the inquiry date. search. mine.";
     case 'BOOKING':
-      return '- BOOKING: shipment bookings. group: ACTIVE (every booking not cancelled), CANCELLED. status: BOOKING_RECEIVED (new, no vessel proposed yet), VESSEL_PROPOSED (a sailing proposed, waiting for the customer to approve it), APPROVED_FOR_SHIPMENT, REJECTED (the customer rejected the proposed sailing), SO_ISSUED (shipping order issued), SO_SKIPPED, PART_RECEIVED (part of the cargo received), CARGO_RECEIVED, ADVISED (shipment advised), BL_DRAFTED, BL_ISSUED, BL_SKIPPED, SHORT_CLOSED, CANCELLED. shipmentType. origin, destination, salesperson. fromDate and toDate: the booking date. search. mine.';
+      return '- BOOKING: shipment bookings. group: ACTIVE (not cancelled, no debit invoice made yet), COMPLETED (a debit invoice has been made), CANCELLED. Use group for a broad question (\"completed bookings\", \"invoiced shipments\" is COMPLETED) and status for a precise one. status: BOOKING_RECEIVED (new, no vessel proposed yet), VESSEL_PROPOSED (a sailing proposed, waiting for the customer to approve it), APPROVED_FOR_SHIPMENT, REJECTED (the customer rejected the proposed sailing), SO_ISSUED (shipping order issued), SO_SKIPPED, PART_RECEIVED (part of the cargo received), CARGO_RECEIVED, ADVISED (shipment advised), BL_DRAFTED, BL_ISSUED, BL_SKIPPED, SHORT_CLOSED, CANCELLED. shipmentType. origin, destination, salesperson. fromDate and toDate: the booking date. search. mine.';
     case 'RATE':
       return `- RATE: the price list: the rates sales can quote today, by lane. rateMode: ${rateModes.map((mode) => RATE_MODE_PROMPT[mode]).join(', ')}; null when the question does not tell. origin, destination, carrier. containerSize: the price asked for${rateModes.includes('SEA_FCL') ? ' (SEA_FCL: the container size, "40HC")' : ''}${rateModes.includes('SEA_LCL') ? ' (SEA_LCL: the CBM, "5 cbm")' : ''}${rateModes.includes('AIR') ? ' (AIR: the weight, "300 kg")' : ''}. cheapest: true when the question asks for the cheapest, lowest or best price.`;
     case 'AWAITING_INVOICE':

@@ -70,8 +70,10 @@ export function ShipmentBookingList({ mode }: { mode: 'SEA' | 'AIR' }) {
   const [meta, setMeta] = useState<Meta>({ page: 1, limit: 25, total: 0 });
   const [page, setPage] = useState(1);
   /*
-   * Owner, 2026-11-20: two tabs — the bookings still being worked, and the
-   * cancelled ones — and a From / To on the day each booking was made.
+   * Owner, 2026-11-20: tabs for the bookings still being worked and the
+   * cancelled ones, and a From / To on the day each booking was made.
+   * Owner, 2026-12-21: Completed, the bookings a debit invoice has been made
+   * for, between the two (SHIPMENT_LIST_TABS).
    */
   const [tab, setTab] = useState<ShipmentListTab>('ACTIVE');
   const [tabCounts, setTabCounts] = useState<ShipmentTabCountsDto | null>(null);
@@ -429,6 +431,11 @@ export function ShipmentBookingList({ mode }: { mode: 'SEA' | 'AIR' }) {
                   Clear filters
                 </Button>
               }
+            />
+          ) : tab === 'COMPLETED' ? (
+            <EmptyState
+              title={`No completed ${isAir ? 'air' : 'sea'} bookings yet`}
+              description="A booking moves here once a debit invoice is made for it. The ones still being worked are on the Active tab."
             />
           ) : tab === 'CANCELLED' ? (
             <EmptyState
