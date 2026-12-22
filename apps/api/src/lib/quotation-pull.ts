@@ -1,5 +1,7 @@
 import { Prisma } from '../generated/prisma/client';
 import { isoCurrency } from './currency-label';
+import { resolveRate } from './currency-rate';
+import { HttpError } from './http-error';
 import type { TenantDb } from './tenant-client';
 
 /**
@@ -50,6 +52,20 @@ export interface PulledLine {
   priceSourceLocalChargeId: bigint | null;
 }
 
+/** A local charge moved into the freight's currency on the way in. */
+export interface ConvertedCharge {
+  costHeadName: string;
+  containerSizeName: string | null;
+  fromCurrencyCode: string;
+  fromAmount: Prisma.Decimal;
+  toCurrencyCode: string;
+  toAmount: Prisma.Decimal;
+  /** "1 {rateUnit} = {rate} {rateOf}", whichever way round reads at least 1. */
+  rateUnit: string;
+  rate: Prisma.Decimal;
+  rateOf: string;
+}
+
 export interface PullResult {
   lines: PulledLine[];
   /** The rate the lines came from, for the caller to record or report on. */
@@ -60,6 +76,8 @@ export interface PullResult {
    * these come back to be shown rather than to stop anything.
    */
   unpricedSizes: string[];
+  /** Local charges the price list held in another currency, now in the freight's. */
+  convertedCharges: ConvertedCharge[];
 }
 
 /** Today at UTC midnight — rate validity is a DATE, not an instant. */
@@ -71,6 +89,7 @@ function startOfToday(): Date {
 export async function pullQuotationLines(
   db: TenantDb,
   input: {
+    tenantId: bigint;
     polId: bigint;
     podId: bigint;
     goodsTypeId: bigint | null;
@@ -152,7 +171,7 @@ export async function pullQuotationLines(
     },
   });
 
-  if (rate === null) return { lines: [], rateId: null, unpricedSizes: [] };
+  if (rate === null) return { lines: [], rateId: null, unpricedSizes: [], convertedCharges: [] };
 
   /*
    * How many of each size. An FCL row counts boxes; an LCL row is measured and
@@ -252,6 +271,11 @@ export async function pullQuotationLines(
     });
   }
 
+  const convertedCharges = await intoOneCurrency(db, input.tenantId, lines, {
+    id: rate.currencyId,
+    code: freightCurrency,
+  });
+
   // §5.3 rule 5: report the gaps, never block on them.
   const unpricedSizes: string[] = [];
   for (const [key, want] of wanted) {
@@ -259,5 +283,78 @@ export async function pullQuotationLines(
     if (!priced.has(key)) unpricedSizes.push(want.name ?? 'that size');
   }
 
-  return { lines, rateId: rate.id, unpricedSizes };
+  return { lines, rateId: rate.id, unpricedSizes, convertedCharges };
+}
+
+/**
+ * One currency per quotation (client rule, 2026-09-11), out of a price list
+ * that need not keep to it (owner, 2026-12-22).
+ *
+ * Freight takes the rate's currency and each local charge takes its own, and a
+ * rate entered the ordinary way holds the freight in USD and the THC in taka.
+ * Refusing that quotation left the team converting by hand on the price list,
+ * so the odd charges are converted here instead: into the freight's currency,
+ * at the rate the workspace books at today (resolveRate, what Settings →
+ * Currency sets, the same one the quotation records), to two decimals, as the
+ * document prints them. The price list is not touched.
+ *
+ * Only when the pulled lines actually differ. Charges that all agree are left
+ * as they are, even when they differ from a freight that was not pulled.
+ *
+ * Changes `lines` in place and returns what it changed, for the screen to say.
+ * A currency with no usable rate refuses the quotation, naming it, rather than
+ * putting a charge on the document at a rate nobody chose.
+ */
+async function intoOneCurrency(
+  db: TenantDb,
+  tenantId: bigint,
+  lines: PulledLine[],
+  freight: { id: bigint; code: string },
+): Promise<ConvertedCharge[]> {
+  if (new Set(lines.map((l) => l.currencyId)).size < 2) return [];
+
+  const rates = new Map<bigint, Prisma.Decimal>();
+  async function rateOf(currencyId: bigint, code: string): Promise<Prisma.Decimal> {
+    const known = rates.get(currencyId);
+    if (known !== undefined) return known;
+    try {
+      const { rate } = await resolveRate(db, tenantId, currencyId);
+      rates.set(currencyId, rate);
+      return rate;
+    } catch (caught) {
+      if (!(caught instanceof HttpError)) throw caught;
+      throw new HttpError(
+        caught.status,
+        caught.code,
+        `This lane's price list has charges in ${code || 'another currency'}, and they have ` +
+          `to be converted to ${freight.code || "the freight's currency"} to go on one ` +
+          `quotation. ${caught.message}`,
+      );
+    }
+  }
+
+  // Base units per one unit of each, so a charge converts as amount × from ÷ to.
+  const to = await rateOf(freight.id, freight.code);
+  const converted: ConvertedCharge[] = [];
+  for (const line of lines) {
+    if (line.currencyId === freight.id) continue;
+    const from = await rateOf(line.currencyId, line.currencyCode);
+    const toAmount = line.sellingPrice.times(from).dividedBy(to).toDecimalPlaces(2);
+    const freightIsDearer = to.greaterThanOrEqualTo(from);
+    converted.push({
+      costHeadName: line.costHeadName,
+      containerSizeName: line.containerSizeName,
+      fromCurrencyCode: line.currencyCode,
+      fromAmount: line.sellingPrice,
+      toCurrencyCode: freight.code,
+      toAmount,
+      rateUnit: freightIsDearer ? freight.code : line.currencyCode,
+      rate: (freightIsDearer ? to.dividedBy(from) : from.dividedBy(to)).toDecimalPlaces(4),
+      rateOf: freightIsDearer ? line.currencyCode : freight.code,
+    });
+    line.sellingPrice = toAmount;
+    line.currencyId = freight.id;
+    line.currencyCode = freight.code;
+  }
+  return converted;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import type { QuotationDto } from '@ff/shared';
+import type { QuotationConvertedCharge, QuotationDto } from '@ff/shared';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { use, useEffect, useState } from 'react';
@@ -10,6 +10,7 @@ import { backLinkClasses } from '@/components/ui/form-layout';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
 
+import { ConvertedChargesNotice, takeConvertedCharges } from '../converted-charges-notice';
 import { QuotationForm, type QuotationOptions } from '../quotation-form';
 
 /**
@@ -25,6 +26,14 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   const [quotation, setQuotation] = useState<QuotationDto | null>(null);
   const [options, setOptions] = useState<QuotationOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [converted, setConverted] = useState<QuotationConvertedCharge[] | null>(null);
+
+  // Left by the new-quotation page when the price list's charges were converted.
+  // Read once and only ever set, so a second run of this effect keeps it.
+  useEffect(() => {
+    const taken = takeConvertedCharges(id);
+    if (taken !== null) setConverted(taken);
+  }, [id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,6 +79,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
       quotation={quotation}
       options={options}
       onSaved={(next) => setQuotation(next)}
+      chargesNotice={converted === null ? undefined : <ConvertedChargesNotice charges={converted} />}
     />
   );
 }

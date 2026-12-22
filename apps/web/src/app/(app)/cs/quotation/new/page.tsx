@@ -1,6 +1,6 @@
 'use client';
 
-import type { QuotationDto } from '@ff/shared';
+import type { QuotationCreatedDto } from '@ff/shared';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -13,6 +13,7 @@ import { backLinkClasses, PageHeader } from '@/components/ui/form-layout';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
 
+import { stashConvertedCharges } from '../converted-charges-notice';
 import type { QuotationOptions } from '../quotation-form';
 
 /**
@@ -75,7 +76,7 @@ export default function NewQuotationPage() {
   async function create(): Promise<void> {
     setBusy(true);
     try {
-      const created = await authorizedRequest<QuotationDto>('/api/tenant/cs/quotations', {
+      const created = await authorizedRequest<QuotationCreatedDto>('/api/tenant/cs/quotations', {
         method: 'POST',
         body: {
           inquiryId,
@@ -90,6 +91,9 @@ export default function NewQuotationPage() {
           ? `${created.code} created. No price list covers this lane, so add the charges by hand.`
           : `${created.code} created with ${created.lines.length} charges from the price list`,
       );
+      // Charges the price list held in another currency than the freight were
+      // converted on the way in; the quotation's page says which.
+      stashConvertedCharges(created.id, created.convertedCharges);
       router.push(`/cs/quotation/${created.id}`);
     } catch (caught) {
       toast.error(
