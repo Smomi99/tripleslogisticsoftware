@@ -13,7 +13,7 @@ import {
 } from '@ff/shared';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -121,10 +121,13 @@ export function QuotationForm({
   quotation,
   options,
   onSaved,
+  chargesNotice,
 }: {
   quotation: QuotationDto;
   options: QuotationOptions;
   onSaved: (next: QuotationDto) => void;
+  /** Shown above the charges: what was converted as the quotation was raised. */
+  chargesNotice?: ReactNode;
 }) {
   const { authorizedRequest, authorizedObjectUrl, can } = useSession();
 
@@ -515,6 +518,7 @@ export function QuotationForm({
       </section>
 
       {/* --------------------------------------------------- the line grids */}
+      {chargesNotice}
       <LineGrid
         title="Charges"
         description="Pulled from the price list on POL, POD, goods type and carrier. Every charge is in one currency — changing it on any row changes them all."

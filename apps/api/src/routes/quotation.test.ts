@@ -1713,3 +1713,203 @@ describe('cancelling a quotation (client, 2026-10-29)', () => {
     expect((await as(url(q.id)).expect(200)).body.data.status).toBe('SENT');
   });
 });
+
+describe('a price list in two currencies (owner, 2026-12-22)', () => {
+  /*
+   * The way rates ordinarily come in: the freight in dollars, the local
+   * charges in taka. Here the freight is in QTD (129 of the base a unit) and
+   * two charges are in the base itself, QBT — a seal per 20ft box and one per
+   * document — beside a third already in QTD. Raising the quotation used to be
+   * refused; the odd charges are now converted into the freight's currency.
+   */
+  let mixedCarrierId: bigint;
+  let mixedRateId: bigint;
+  let baseId: bigint;
+
+  async function laneRate(code: string, carrier: bigint): Promise<bigint> {
+    // The same lane as the first rate, under another carrier.
+    const lane = await owner.freightRate.findFirstOrThrow({
+      where: { tenantId, code: 'QRATE-1' },
+      select: { polId: true, podId: true, goodsTypeId: true },
+    });
+    const rate = await owner.freightRate.create({
+      data: {
+        tenantId,
+        code,
+        mode: 'SEA_FCL',
+        polId: lane.polId,
+        podId: lane.podId,
+        carrierId: carrier,
+        goodsTypeId: lane.goodsTypeId,
+        currencyId,
+        validFrom: new Date(Date.now() - 86_400_000),
+        validTo: new Date(Date.now() + 30 * 86_400_000),
+        status: 'PUBLISHED',
+        purchaseSourceType: 'CARRIER',
+        purchaseCarrierId: carrier,
+      },
+      select: { id: true },
+    });
+    const tiers = await owner.rateTier.findMany({
+      where: { mode: 'SEA_FCL', containerSizeId: { in: [size20, size40] } },
+      select: { id: true, containerSizeId: true },
+    });
+    for (const tier of tiers) {
+      await owner.freightRateLine.create({
+        data: {
+          tenantId,
+          rateId: rate.id,
+          tierId: tier.id,
+          buyPrice: tier.containerSizeId === size20 ? '1000.0000' : '2000.0000',
+          profitType: 'FLAT',
+          profitValue: '0',
+        },
+      });
+    }
+    return rate.id;
+  }
+
+  async function newCarrier(code: string): Promise<bigint> {
+    const type = await owner.carrierType.findFirstOrThrow({ select: { id: true } });
+    return (
+      await owner.carrier.create({
+        data: { tenantId, code, name: `${code} Lines`, typeId: type.id },
+        select: { id: true },
+      })
+    ).id;
+  }
+
+  const raise = (carrier: bigint) =>
+    post('/api/tenant/cs/quotations', {
+      inquiryId: inquiryId.toString(),
+      carrierId: carrier.toString(),
+      quotationDate: '2026-08-27',
+      freightCostHeadId: freightHeadId.toString(),
+    });
+
+  beforeAll(async () => {
+    baseId = (
+      await owner.tenant.findFirstOrThrow({ where: { id: tenantId }, select: { currencyId: true } })
+    ).currencyId!;
+    mixedCarrierId = await newCarrier('CAR-QMIX');
+    mixedRateId = await laneRate('QRATE-MIX', mixedCarrierId);
+    for (const charge of [
+      // 2580 / 129 = 20 exactly; 1000 / 129 = 7.7519…, printed as 7.75.
+      { amount: '2580.0000', currency: baseId, size: size20, side: 'POL' as const },
+      { amount: '1000.0000', currency: baseId, size: null, side: 'POD' as const },
+      { amount: '5.0000', currency: currencyId, size: null, side: 'POL' as const },
+    ]) {
+      await owner.rateLocalCharge.create({
+        data: {
+          tenantId,
+          rateId: mixedRateId,
+          costHeadId: sealHeadId,
+          side: charge.side,
+          amount: charge.amount,
+          currencyId: charge.currency,
+          containerSizeId: charge.size,
+        },
+      });
+    }
+  });
+
+  it('raises it in the freight currency instead of refusing', async () => {
+    const res = await raise(mixedCarrierId);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const lines = res.body.data.lines as QuotationLineDto[];
+    expect([...new Set(lines.map((l) => l.currencyId))]).toEqual([currencyId.toString()]);
+
+    const price = (head: string, size: string | null, from?: string) =>
+      lines
+        .filter((l) => l.costHeadName === head && l.containerSizeName === size)
+        .map((l) => l.sellingPrice)
+        .filter((p) => from === undefined || p === from);
+    // The freight is untouched, and so is the charge that was already in QTD.
+    expect(price('Ocean Freight', "20' Standard")).toEqual(['1000']);
+    expect(price('Ocean Freight', "40' Standard")).toEqual(['2000']);
+    expect(price('Seal Charge', "20' Standard")).toEqual(['20']);
+    expect(price('Seal Charge', null).sort()).toEqual(['5', '7.75']);
+    // Still marked as coming from the price list, not typed by hand.
+    for (const line of lines) expect(line.source).toBe('AUTO');
+    expect(res.body.data.totalCurrencyCode).toBe('QTD');
+  });
+
+  it('says which charges it converted, and at what rate', async () => {
+    const res = await raise(mixedCarrierId).expect(201);
+    const converted = res.body.data.convertedCharges;
+    expect(converted).toHaveLength(2);
+    expect(converted).toEqual(
+      expect.arrayContaining([
+        {
+          costHeadName: 'Seal Charge',
+          containerSizeName: "20' Standard",
+          fromCurrencyCode: 'QBT',
+          fromAmount: '2580',
+          toCurrencyCode: 'QTD',
+          toAmount: '20',
+          rateUnit: 'QTD',
+          rate: '129',
+          rateOf: 'QBT',
+        },
+        {
+          costHeadName: 'Seal Charge',
+          containerSizeName: null,
+          fromCurrencyCode: 'QBT',
+          fromAmount: '1000',
+          toCurrencyCode: 'QTD',
+          toAmount: '7.75',
+          rateUnit: 'QTD',
+          rate: '129',
+          rateOf: 'QBT',
+        },
+      ]),
+    );
+
+    // And keeps what the price list said with the record — on the route's own
+    // entry, beside the row snapshot the database writes for every insert.
+    const audit = await owner.auditLog.findMany({
+      where: { tenantId, tableName: 'quotation', recordId: BigInt(res.body.data.id), action: 'CREATE' },
+      select: { newValues: true },
+    });
+    expect(JSON.stringify(audit.map((a) => a.newValues))).toContain(
+      'QBT 2580 → QTD 20 at 1 QTD = 129 QBT',
+    );
+  });
+
+  it('leaves the price list as it was', async () => {
+    const charges = await owner.rateLocalCharge.findMany({
+      where: { rateId: mixedRateId, currencyId: baseId },
+      select: { amount: true },
+    });
+    expect(charges.map((c) => c.amount.toString()).sort()).toEqual(['1000', '2580']);
+  });
+
+  it('converts nothing on a lane priced in one currency', async () => {
+    const res = await raise(carrierId).expect(201);
+    expect(res.body.data.convertedCharges).toEqual([]);
+  });
+
+  it('refuses, naming the currency, when there is no rate to convert at', async () => {
+    const noRate = await owner.currency.create({
+      data: { tenantId, code: 'QNOR', currency: 'QNR — No Rate Coin', conversion: '0.0000' },
+      select: { id: true },
+    });
+    const carrier = await newCarrier('CAR-QNOR');
+    const rateId = await laneRate('QRATE-NOR', carrier);
+    await owner.rateLocalCharge.create({
+      data: {
+        tenantId,
+        rateId,
+        costHeadId: sealHeadId,
+        side: 'POL',
+        amount: '10.0000',
+        currencyId: noRate.id,
+      },
+    });
+
+    const res = await raise(carrier);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('charges in QNR');
+    expect(res.body.error.message).toContain('Settings → Currency');
+  });
+});

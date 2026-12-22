@@ -282,12 +282,43 @@ export function totalCurrencyLabel(code: string | null): string {
  * arrives mixed, because a hidden control is a courtesy and the check is what
  * actually holds.
  *
+ * A price list that holds the freight in one currency and a local charge in
+ * another (freight in USD, THC in taka, the ordinary way rates come in) is
+ * converted as the quotation is raised (owner, 2026-12-22): the odd charges go
+ * into the freight's currency at the workspace's rate, and the screen says which
+ * and at what rate (QuotationConvertedCharge).
+ *
  * Anything already stored mixed still reads and prints as a subtotal per
  * currency: nothing can create that state now, but a document that exists must
  * be shown as it is rather than as the rule wishes it were.
  */
 export const QUOTATION_ONE_CURRENCY =
   'Every charge on a quotation has to be in the same currency.';
+
+/**
+ * A local charge the price list holds in another currency than the freight,
+ * converted into the freight's currency when the quotation was raised.
+ *
+ * Amounts are decimal strings, like every money figure in a DTO. `rate` reads
+ * "1 {rateUnit} = {rate} {rateOf}", turned whichever way gives a figure of at
+ * least 1 ("1 USD = 122 BDT", never "1 BDT = 0.0082 USD").
+ */
+export interface QuotationConvertedCharge {
+  costHeadName: string;
+  containerSizeName: string | null;
+  fromCurrencyCode: string;
+  fromAmount: string;
+  toCurrencyCode: string;
+  toAmount: string;
+  rateUnit: string;
+  rate: string;
+  rateOf: string;
+}
+
+/** What raising a quotation answers: the quotation, and what was converted on the way. */
+export interface QuotationCreatedDto extends QuotationDto {
+  convertedCharges: QuotationConvertedCharge[];
+}
 
 // -------------------------------------------------------------------- inputs
 

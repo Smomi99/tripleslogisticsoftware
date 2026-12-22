@@ -7,6 +7,7 @@ import {
   type QuotationCostsDto,
   quotationCostsSaveSchema,
   quotationCreateSchema,
+  type QuotationCreatedDto,
   type QuotationDto,
   quotationCanCancel,
   quotationCanChange,
@@ -463,6 +464,7 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
     const quotationDate = new Date(`${input.quotationDate}T00:00:00.000Z`);
 
     const pulled = await pullQuotationLines(db, {
+      tenantId: auth.tenantId,
       polId: inquiry.polId,
       podId: inquiry.podId,
       goodsTypeId: inquiry.goodsTypeId,
@@ -475,23 +477,11 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
     });
 
     /*
-      The price list can disagree with itself.
-
-      Freight takes the rate's currency and each local charge takes its own, so
-      a rate whose THC is priced in dirhams and whose freight is in taka would
-      pull a quotation that breaks the one-currency rule before anyone has
-      touched it. Refusing here, and naming both currencies, beats silently
-      dropping the odd charge — the charge is real and the price list is what
-      needs correcting.
+      The price list can disagree with itself: freight in USD, THC in taka.
+      pullQuotationLines has already put the odd charges into the freight's
+      currency (owner, 2026-12-22), so the lines arrive in one; what it
+      converted goes back to the screen, which says so.
     */
-    const pulledCodes = [...new Set(pulled.lines.map((l) => l.currencyCode).filter((c) => c !== ''))];
-    if (pulledCodes.length > 1) {
-      throw HttpError.conflict(
-        `${QUOTATION_ONE_CURRENCY} Your price list prices this lane in ` +
-          `${pulledCodes.sort().join(' and ')}. Put that rate's freight and its local ` +
-          'charges in one currency, then raise the quotation.',
-      );
-    }
 
     // Addresses default from the customer, per the client's own note on the
     // wireframe: "email id automatically come from customer table".
@@ -505,7 +495,7 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
       const seriesYear = seriesYearOf(quotationDate);
       const code = await nextQuotationNo(db, auth.tenantId, seriesYear);
       try {
-        return await db.quotation.create({
+        const made = await db.quotation.create({
           data: {
             tenantId: auth.tenantId,
             code,
@@ -578,6 +568,7 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
           },
           select: { id: true },
         });
+        return { id: made.id, convertedCharges: pulled.convertedCharges };
       } catch (caught) {
         // Two callers raced for the same number. The unique index is the real
         // guarantee; this just goes round again.
@@ -588,6 +579,7 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
     throw HttpError.conflict('Could not allocate a quotation number. Try again.');
   });
 
+  const converted = created.convertedCharges;
   await withTenant(auth.tenantId, (db) => retotal(db, created.id));
   const row = await withTenant(auth.tenantId, (db) => findScoped(db, auth, created.id));
 
@@ -597,10 +589,39 @@ quotationRouter.post('/quotations', requirePermission(`${FEATURE}.CREATE`), asyn
     tableName: 'quotation',
     recordId: created.id,
     actorId: auth.userId,
-    details: { inquiryId: inquiryId.toString() },
+    details: {
+      inquiryId: inquiryId.toString(),
+      // What the price list said before it was converted, kept with the record.
+      ...(converted.length === 0
+        ? {}
+        : {
+            convertedCharges: converted.map(
+              (c) =>
+                `${c.costHeadName}${c.containerSizeName === null ? '' : ` (${c.containerSizeName})`}: ` +
+                `${c.fromCurrencyCode} ${c.fromAmount} → ${c.toCurrencyCode} ${c.toAmount} ` +
+                `at 1 ${c.rateUnit} = ${c.rate} ${c.rateOf}`,
+            ),
+          }),
+    },
   });
 
-  const payload: ApiSuccess<QuotationDto> = { success: true, data: toDto(row) };
+  const payload: ApiSuccess<QuotationCreatedDto> = {
+    success: true,
+    data: {
+      ...toDto(row),
+      convertedCharges: converted.map((c) => ({
+        costHeadName: c.costHeadName,
+        containerSizeName: c.containerSizeName,
+        fromCurrencyCode: c.fromCurrencyCode,
+        fromAmount: c.fromAmount.toString(),
+        toCurrencyCode: c.toCurrencyCode,
+        toAmount: c.toAmount.toString(),
+        rateUnit: c.rateUnit,
+        rate: c.rate.toString(),
+        rateOf: c.rateOf,
+      })),
+    },
+  };
   res.status(201).json(payload);
 });
 
