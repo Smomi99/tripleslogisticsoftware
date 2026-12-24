@@ -2,6 +2,8 @@
 
 import {
   ADVISE_STATUS_LABEL,
+  AGENT_PRINTABLE_DRAFT,
+  type AgentBillRow,
   BL_DRAFT_STATUS_LABEL,
   billTerms,
   type BlDraftStatus,
@@ -42,7 +44,92 @@ import { useSession } from '@/lib/session';
  * Read only, but for Awaiting approval: a row there opens the sailing for the
  * customer's decision (portal-approval.tsx). Print opens the document the
  * forwarder issued, in a new tab.
+ *
+ * Booking, Shipping Order, Cargo Receipt, Shipment Advise and BL also sit on a
+ * nominee agent's Nominated Shipments (owner, 2026-12-23), given
+ * `audience="AGENT"`: the same columns over the agent's own rows
+ * (agent-shipment.route.ts), view and print only.
  */
+
+/** Whose panel the tabs sit on. */
+export type PortalAudience = 'CUSTOMER' | 'AGENT';
+
+interface EmptyCopy {
+  title: string;
+  description: string;
+}
+
+interface AudienceConfig {
+  /** Where the rows come from. */
+  base: string;
+  /** The permission each print needs. */
+  printShippingOrder: string;
+  printAdvise: string;
+  printBill: string;
+  empty: Record<'booking' | 'shippingOrder' | 'cargoReceipt' | 'advise' | 'bill', EmptyCopy>;
+}
+
+const AUDIENCE: Record<PortalAudience, AudienceConfig> = {
+  CUSTOMER: {
+    base: '/api/tenant/portal',
+    printShippingOrder: 'CUSTOMER.SHIPPING_ORDER.EXPORT_PDF',
+    printAdvise: 'CUSTOMER.ADVISE.EXPORT_PDF',
+    printBill: 'CUSTOMER.BL_DRAFT.EXPORT_PDF',
+    empty: {
+      booking: {
+        title: 'No bookings yet',
+        description: 'Bookings your forwarder raises for you will appear here.',
+      },
+      shippingOrder: {
+        title: 'No shipping orders yet',
+        description: 'Once a sailing is approved, your forwarder issues the shipping order here.',
+      },
+      cargoReceipt: {
+        title: 'No cargo received yet',
+        description: 'Each delivery the warehouse confirms for your bookings appears here.',
+      },
+      advise: {
+        title: 'No shipment advises yet',
+        description: 'When your cargo ships, your forwarder sends the shipment advise here.',
+      },
+      bill: {
+        title: 'No bills of lading yet',
+        description:
+          'Once your shipment advise is sent, its BL or HAWB number appears here and you can fill in the draft.',
+      },
+    },
+  },
+  AGENT: {
+    base: '/api/tenant/agent/nominated',
+    printShippingOrder: 'AGENT.SHIPMENT.EXPORT_PDF',
+    printAdvise: 'AGENT.SHIPMENT.EXPORT_PDF',
+    printBill: 'AGENT.SHIPMENT.EXPORT_PDF',
+    empty: {
+      booking: {
+        title: 'No nominated bookings yet',
+        description:
+          'When your forwarder books a shipment you nominated, it appears here and you can follow it to the bill.',
+      },
+      shippingOrder: {
+        title: 'No shipping orders yet',
+        description: 'Once a sailing is approved, the shipping order for your nominated booking appears here.',
+      },
+      cargoReceipt: {
+        title: 'No cargo received yet',
+        description: 'Each delivery the warehouse confirms for your nominated bookings appears here.',
+      },
+      advise: {
+        title: 'No shipment advises yet',
+        description: 'When the cargo ships, the shipment advise appears here.',
+      },
+      bill: {
+        title: 'No bills of lading yet',
+        description:
+          'Once the shipment advise is sent, its BL or HAWB number appears here, and the draft once it is ready.',
+      },
+    },
+  },
+};
 
 // ------------------------------------------------------------------ helpers
 
@@ -354,15 +441,26 @@ function bookingTone(status: ShipmentStatus): StatusTone {
   return 'pending';
 }
 
-export function BookingTab() {
+export function BookingTab({ audience = 'CUSTOMER' }: { audience?: PortalAudience }) {
+  const config = AUDIENCE[audience];
   const { rows, isPending, error } = usePortalList<PortalShipmentRow>(
-    '/api/tenant/portal/shipments',
+    `${config.base}/shipments`,
     'Could not load your bookings.',
   );
 
   const columns: DataTableColumn<PortalShipmentRow>[] = [
     { id: 'type', header: 'Type', cell: (r) => typeLabel(r.shipmentType) },
     { id: 'exporter', header: 'Exporter', cell: (r) => <Dash value={r.exporterName} /> },
+    // The customer is one side of their own bookings; an agent follows both.
+    ...(audience === 'AGENT'
+      ? [
+          {
+            id: 'importer',
+            header: 'Importer',
+            cell: (r: PortalShipmentRow) => <Dash value={r.importerName} />,
+          },
+        ]
+      : []),
     { id: 'pol', header: 'POL / AOL', cell: (r) => r.polName },
     { id: 'pod', header: 'POD / AOD', cell: (r) => r.podName },
     { id: 'etd', header: 'ETD', numeric: true, cell: (r) => plainDay(r.etd) },
@@ -383,10 +481,7 @@ export function BookingTab() {
         columns={columns}
         getCode={(r) => r.code}
         codeHeader="Booking no"
-        empty={{
-          title: 'No bookings yet',
-          description: 'Bookings your forwarder raises for you will appear here.',
-        }}
+        empty={config.empty.booking}
       />
     </div>
   );
@@ -482,10 +577,11 @@ export function ApprovalTab({
 
 // ----------------------------------------------------------- Shipping Order
 
-export function ShippingOrderTab() {
+export function ShippingOrderTab({ audience = 'CUSTOMER' }: { audience?: PortalAudience }) {
+  const config = AUDIENCE[audience];
   const { can } = useSession();
   const { rows, isPending, error } = usePortalList<PortalShippingOrderRow>(
-    '/api/tenant/portal/shipping-orders',
+    `${config.base}/shipping-orders`,
     'Could not load your shipping orders.',
   );
   const { print, printing, error: printError } = usePrint();
@@ -531,19 +627,16 @@ export function ShippingOrderTab() {
         getCode={(r) => r.code}
         codeHeader="S/O no"
         actions={(r) =>
-          r.status === 'ISSUED' && can('CUSTOMER.SHIPPING_ORDER.EXPORT_PDF') ? (
+          r.status === 'ISSUED' && can(config.printShippingOrder) ? (
             <PrintButton
               busy={printing === r.id}
               onClick={() =>
-                void print(r.id, `/api/tenant/portal/shipping-orders/${r.id}/pdf`, 'shipping order')
+                void print(r.id, `${config.base}/shipping-orders/${r.id}/pdf`, 'shipping order')
               }
             />
           ) : null
         }
-        empty={{
-          title: 'No shipping orders yet',
-          description: 'Once a sailing is approved, your forwarder issues the shipping order here.',
-        }}
+        empty={config.empty.shippingOrder}
       />
     </div>
   );
@@ -551,9 +644,10 @@ export function ShippingOrderTab() {
 
 // ------------------------------------------------------------ Cargo Receipt
 
-export function CargoReceiptTab() {
+export function CargoReceiptTab({ audience = 'CUSTOMER' }: { audience?: PortalAudience }) {
+  const config = AUDIENCE[audience];
   const { rows, isPending, error } = usePortalList<PortalCargoReceiptRow>(
-    '/api/tenant/portal/cargo-receipts',
+    `${config.base}/cargo-receipts`,
     'Could not load your cargo receipts.',
   );
 
@@ -600,10 +694,7 @@ export function CargoReceiptTab() {
         columns={columns}
         getCode={(r) => r.code}
         codeHeader="Receipt no"
-        empty={{
-          title: 'No cargo received yet',
-          description: 'Each delivery the warehouse confirms for your bookings appears here.',
-        }}
+        empty={config.empty.cargoReceipt}
       />
     </div>
   );
@@ -611,10 +702,11 @@ export function CargoReceiptTab() {
 
 // ---------------------------------------------------------- Shipment Advise
 
-export function AdviseTab() {
+export function AdviseTab({ audience = 'CUSTOMER' }: { audience?: PortalAudience }) {
+  const config = AUDIENCE[audience];
   const { can } = useSession();
   const { rows, isPending, error } = usePortalList<PortalAdviseRow>(
-    '/api/tenant/portal/advises',
+    `${config.base}/advises`,
     'Could not load your shipment advises.',
   );
   const { print, printing, error: printError } = usePrint();
@@ -664,19 +756,16 @@ export function AdviseTab() {
         getCode={(r) => r.code}
         codeHeader="Advise no"
         actions={(r) =>
-          r.status === 'SENT' && can('CUSTOMER.ADVISE.EXPORT_PDF') ? (
+          r.status === 'SENT' && can(config.printAdvise) ? (
             <PrintButton
               busy={printing === r.id}
               onClick={() =>
-                void print(r.id, `/api/tenant/portal/advises/${r.id}/pdf`, 'shipment advise')
+                void print(r.id, `${config.base}/advises/${r.id}/pdf`, 'shipment advise')
               }
             />
           ) : null
         }
-        empty={{
-          title: 'No shipment advises yet',
-          description: 'When your cargo ships, your forwarder sends the shipment advise here.',
-        }}
+        empty={config.empty.advise}
       />
     </div>
   );
@@ -692,20 +781,29 @@ const DRAFT_TONE: Record<BlDraftStatus, StatusTone> = {
   CANCELLED: 'overdue',
 };
 
+/** A customer's bill row, or an agent's, which also carries the live draft's id. */
+type BillRow = PortalBillRow & Partial<Pick<AgentBillRow, 'draftId'>>;
+
 export function BillTab({
+  audience = 'CUSTOMER',
   onOpenDraft,
 }: {
-  /** Opens the draft screen for the advise's own booking. */
-  onOpenDraft: (row: PortalBillRow) => void;
+  audience?: PortalAudience;
+  /**
+   * Opens the draft screen for the advise's own booking. The customer's only:
+   * an agent prints the draft once it is ready, and never edits it.
+   */
+  onOpenDraft?: (row: PortalBillRow) => void;
 }) {
+  const config = AUDIENCE[audience];
   const { can } = useSession();
-  const { rows, isPending, error } = usePortalList<PortalBillRow>(
-    '/api/tenant/portal/bills',
+  const { rows, isPending, error } = usePortalList<BillRow>(
+    `${config.base}/bills`,
     'Could not load your bills of lading.',
   );
   const { print, printing, error: printError } = usePrint();
 
-  const columns: DataTableColumn<PortalBillRow>[] = [
+  const columns: DataTableColumn<BillRow>[] = [
     {
       id: 'kind',
       header: 'Document',
@@ -743,32 +841,43 @@ export function BillTab({
         codeHeader="BL / HAWB no"
         actions={(r) => {
           const terms = billTerms(r.shipmentType === 'AIR' ? 'AIR' : 'SEA');
+          const draftReady =
+            audience === 'AGENT' &&
+            r.draftId != null &&
+            r.draftStatus !== null &&
+            AGENT_PRINTABLE_DRAFT.includes(r.draftStatus) &&
+            can(config.printBill);
           return (
             <>
-              <button
-                type="button"
-                className="text-body text-harbour hover:underline"
-                onClick={() => onOpenDraft(r)}
-              >
-                {`${r.draftStatus === null ? 'Make' : 'Open'} ${terms.draft}`}
-              </button>
-              {r.issuedAt !== null && can('CUSTOMER.BL_DRAFT.EXPORT_PDF') && (
+              {onOpenDraft !== undefined && (
+                <button
+                  type="button"
+                  className="text-body text-harbour hover:underline"
+                  onClick={() => onOpenDraft(r)}
+                >
+                  {`${r.draftStatus === null ? 'Make' : 'Open'} ${terms.draft}`}
+                </button>
+              )}
+              {draftReady && (
+                <PrintButton
+                  busy={printing === `${r.id}-draft`}
+                  label="Print draft"
+                  onClick={() =>
+                    void print(`${r.id}-draft`, `${config.base}/bills/${r.id}/draft-pdf`, terms.draft)
+                  }
+                />
+              )}
+              {r.issuedAt !== null && can(config.printBill) && (
                 <PrintButton
                   busy={printing === r.id}
                   label="Print copy"
-                  onClick={() =>
-                    void print(r.id, `/api/tenant/portal/bills/${r.id}/pdf`, terms.document)
-                  }
+                  onClick={() => void print(r.id, `${config.base}/bills/${r.id}/pdf`, terms.document)}
                 />
               )}
             </>
           );
         }}
-        empty={{
-          title: 'No bills of lading yet',
-          description:
-            'Once your shipment advise is sent, its BL or HAWB number appears here and you can fill in the draft.',
-        }}
+        empty={config.empty.bill}
       />
     </div>
   );

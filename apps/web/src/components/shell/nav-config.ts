@@ -65,6 +65,8 @@ const ROUTES: Record<string, RouteEntry> = {
   'SALES.INQUIRY': '/sales/inquiry',
   'CUSTOMER_SERVICE.QUOTATION': '/cs/quotation',
   'AGENT.INQUIRY': '/agent/inquiry',
+  // Owner, 2026-12-23: the bookings an agent nominated.
+  'AGENT.SHIPMENT': '/agent/shipment',
   'SALES.NEW_SALES_LEAD': '/sales/sales-lead',
   // The due list and activity log across every lead. A lead's own history is
   // its child screen, /sales/sales-lead/[id]/followup.

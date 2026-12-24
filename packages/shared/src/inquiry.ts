@@ -351,6 +351,14 @@ export const inquiryInputSchema = z
     salesmanId: optionalIdField,
     /** §9 Q12: the lead this inquiry was raised from, if any. */
     leadId: optionalIdField,
+    /**
+     * The tick box "Nominated by an agent" (owner, 2026-12-23). Not stored: it
+     * only says the agent below is required. Ticked, the agent's own login
+     * shows the bookings made from this inquiry.
+     */
+    nominated: z.boolean().optional(),
+    /** The overseas agent who nominated the business. */
+    nomineeAgentId: optionalIdField,
     volumes: z.array(inquiryVolumeInputSchema).default([]),
     /**
      * Who this inquiry goes to. Inbound picks agents, Outbound picks customers
@@ -368,6 +376,10 @@ export const inquiryInputSchema = z
   .refine((v) => v.polId !== v.podId, {
     message: 'The destination must differ from the origin.',
     path: ['podId'],
+  })
+  .refine((v) => v.nominated !== true || (v.nomineeAgentId ?? '') !== '', {
+    message: 'Choose the agent who nominated this business, or untick the box.',
+    path: ['nomineeAgentId'],
   })
   .refine(
     // Target price lives per size now, so the currency is required as soon as
@@ -433,6 +445,9 @@ export interface InquiryDto {
   status: InquiryStatus;
   quotedPrice: string | null;
   leadId: string | null;
+  /** The nominee agent (owner, 2026-12-23); null when not nominated. */
+  nomineeAgentId: string | null;
+  nomineeAgentName: string | null;
   isActive: boolean;
   volumes: InquiryVolumeDto[];
   parties: InquiryPartyDto[];

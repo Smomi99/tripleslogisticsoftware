@@ -158,6 +158,7 @@ const inquiryInclude = {
   // Designation too: the client's rate request signs off with it under the
   // salesman's name, the way their own letter does.
   salesman: { select: { id: true, name: true, designation: true } },
+  nomineeAgent: { select: { id: true, name: true } },
   volumes: {
     where: { deletedAt: null },
     include: {
@@ -270,6 +271,8 @@ function toDto(inquiry: InquiryWithRelations, today: Date): InquiryDto {
     status: inquiry.status,
     quotedPrice: optionalMoney(inquiry.quotedPrice),
     leadId: inquiry.leadId?.toString() ?? null,
+    nomineeAgentId: inquiry.nomineeAgentId?.toString() ?? null,
+    nomineeAgentName: inquiry.nomineeAgent?.name ?? null,
     isActive: inquiry.isActive,
     volumes,
     parties,
@@ -314,6 +317,8 @@ export interface InquiryFormOptions {
   currencies: LookupOption[];
   salesmen: LookupOption[];
   containerSizes: LookupOption[];
+  /** The agents a nominee can be chosen from (owner, 2026-12-23). */
+  agents: LookupOption[];
   /** §5.4: "Salesman defaults to the logged-in user's employee record." */
   defaultSalesmanId: string | null;
   canSetOutcome: boolean;
@@ -333,7 +338,7 @@ inquiryRouter.get('/inquiry-options', requirePermission(`${FEATURE}.VIEW`), asyn
     // Shared rows this workspace switched off are recorded as overrides, not on
     // the rows themselves (§7A rule 7), so `isActive` alone still offers them.
     const inactive = await inactiveMasters(db);
-    const [sources, customers, ports, commodities, modes, goodsTypes, containerTypes, toss, currencies, salesmen, containers, me] =
+    const [sources, customers, ports, commodities, modes, goodsTypes, containerTypes, toss, currencies, salesmen, containers, me, agents] =
       await Promise.all([
         db.inquirySource.findMany({
           where: { ...excludeInactive(inactive, 'inquiry_source'), deletedAt: null, isActive: true },
@@ -393,6 +398,11 @@ inquiryRouter.get('/inquiry-options', requirePermission(`${FEATURE}.VIEW`), asyn
           orderBy: { sortOrder: 'asc' },
         }),
         db.user.findFirst({ where: { id: auth.userId }, select: { employeeId: true } }),
+        db.agent.findMany({
+          where: { deletedAt: null, isActive: true },
+          select: { id: true, name: true },
+          orderBy: { name: 'asc' },
+        }),
       ]);
 
     const asOption = (p: { id: bigint; portCode: string; name: string }): LookupOption => ({
@@ -426,6 +436,7 @@ inquiryRouter.get('/inquiry-options', requirePermission(`${FEATURE}.VIEW`), asyn
       currencies: currencies.map((c) => ({ id: c.id.toString(), name: c.currency })),
       salesmen: salesmen.map((e) => ({ id: e.id.toString(), name: e.name })),
       containerSizes: containers.map((c) => ({ id: c.id.toString(), name: c.code })),
+      agents: agents.map((a) => ({ id: a.id.toString(), name: a.name })),
       defaultSalesmanId: me?.employeeId?.toString() ?? null,
     };
   });
@@ -461,6 +472,7 @@ async function assertReferences(
   currencyId: bigint | null;
   salesmanId: bigint | null;
   leadId: bigint | null;
+  nomineeAgentId: bigint | null;
 }> {
   const sourceId = parseRefId(input.sourceId, 'inquiry source');
   const customerId = parseRefId(input.customerId, 'customer');
@@ -532,6 +544,13 @@ async function assertReferences(
   const leadId = await optional(input.leadId, 'lead', (id) =>
     db.salesLead.findFirst({ where: { id, deletedAt: null, isActive: true }, select: { id: true } }),
   );
+  // Owner, 2026-12-23. Unticked means not nominated, whatever the box held.
+  const nomineeAgentId =
+    input.nominated === false
+      ? null
+      : await optional(input.nomineeAgentId, 'nominee agent', (id) =>
+          db.agent.findFirst({ where: { id, deletedAt: null, isActive: true }, select: { id: true } }),
+        );
 
   return {
     sourceId,
@@ -544,6 +563,7 @@ async function assertReferences(
     currencyId,
     salesmanId,
     leadId,
+    nomineeAgentId,
   };
 }
 
@@ -796,6 +816,7 @@ async function updateInquiry(
       remarks: input.remarks || null,
       salesmanId: refs.salesmanId,
       leadId: refs.leadId,
+      nomineeAgentId: refs.nomineeAgentId,
       updatedBy: auth.userId,
     },
     include: inquiryInclude,
@@ -854,6 +875,7 @@ inquiryRouter.post('/inquiries', requirePermission(`${FEATURE}.CREATE`), async (
             remarks: input.remarks === undefined || input.remarks === '' ? null : input.remarks,
             salesmanId: refs.salesmanId,
             leadId: refs.leadId,
+            nomineeAgentId: refs.nomineeAgentId,
             createdBy: auth.userId,
             updatedBy: auth.userId,
             ...(volumes.length > 0 ? { volumes: { createMany: { data: volumes } } } : {}),

@@ -63,6 +63,21 @@ export const PORTAL_TAB_PERMISSION: Record<PortalTab, string> = {
 };
 
 /**
+ * The nominee agent's Nominated Shipments page (owner, 2026-12-23): the same
+ * tabs as the customer's, less the ones that carry the customer's prices or
+ * the customer's decisions. Read from `agent_*_v` (migration 20261223100000),
+ * one permission for them all.
+ */
+export const AGENT_PORTAL_TABS = [
+  'BOOKING',
+  'SHIPPING_ORDER',
+  'CARGO_RECEIPT',
+  'ADVISE',
+  'BL',
+] as const satisfies readonly PortalTab[];
+export type AgentPortalTab = (typeof AGENT_PORTAL_TABS)[number];
+
+/**
  * An inquiry as the customer reads it. The forwarder's working states (sent to
  * agents for a price, priced from a rate) are one state from outside: the
  * view folds them into IN_PROGRESS, so they never reach the wire.
@@ -273,6 +288,18 @@ export interface PortalBillRow {
   /** BL Print's issue (§13). A copy prints from here on. */
   issuedAt: string | null;
 }
+
+/**
+ * A bill as the nominee agent reads it: the customer's row, plus the live
+ * draft, which the agent may print once it has been handed over (SUBMITTED or
+ * later) but never open to edit.
+ */
+export interface AgentBillRow extends PortalBillRow {
+  draftId: string | null;
+}
+
+/** A draft the agent may print: somebody has finished writing it. */
+export const AGENT_PRINTABLE_DRAFT: readonly BlDraftStatus[] = ['SUBMITTED', 'APPROVED', 'SENT'];
 
 export interface PortalInvoiceRow {
   id: string;
