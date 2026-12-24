@@ -245,8 +245,15 @@ describe('model tier registry', () => {
        ORDER BY c.relname`;
 
     expect(views.map((v) => v.viewname)).toEqual([
+      // A nominee agent's Nominated Shipments (owner, 2026-12-23): the
+      // shipment only, never the quotation or the invoice.
+      'agent_advise_v',
+      'agent_bill_v',
+      'agent_cargo_receipt_v',
       'agent_inquiry_v',
       'agent_inquiry_volume_v',
+      'agent_shipment_v',
+      'agent_shipping_order_v',
       // The tabs on the customer's My Shipments page (owner, 2026-11-26),
       // each naming the columns a customer may see of their own rows.
       'customer_advise_v',

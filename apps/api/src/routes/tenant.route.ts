@@ -13,6 +13,7 @@ import {
   agentQuoteRouter,
   agentReferenceRouter,
 } from './agent-inquiry.route';
+import { agentShipmentRouter } from './agent-shipment.route';
 import { authRouter } from './auth.route';
 import { carrierRouter } from './carrier.route';
 import { commodityRouter } from './commodity.route';
@@ -190,6 +191,8 @@ tenantRouter.use('/report/month-wise-shipment', monthWiseShipmentRouter);
 tenantRouter.use('/agent/inquiries', agentInquiryRouter);
 tenantRouter.use('/agent/quotes', agentQuoteRouter);
 tenantRouter.use('/agent/currencies', agentReferenceRouter);
+// The bookings an agent nominated (owner, 2026-12-23): view and print only.
+tenantRouter.use('/agent/nominated', agentShipmentRouter);
 
 // §7 superadmin screens.
 tenantRouter.use('/admin', adminRouter);

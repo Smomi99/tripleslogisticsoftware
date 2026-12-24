@@ -139,6 +139,7 @@ export function ViewDrawer({
             .join(' · '),
     ],
     ['Salesman', inquiry.salesmanName ?? '—'],
+    ['Nominee agent', inquiry.nomineeAgentName ?? 'Not nominated'],
     ['Follow-ups', String(inquiry.followupCount)],
     ['Remarks', inquiry.remarks ?? '—'],
   ];

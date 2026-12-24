@@ -1025,3 +1025,32 @@ the contract in `search.ts` in `@ff/shared`.
   HBL, MBL, container and carrier booking numbers).
 - A new group is a line in `SEARCH_GROUPS`, its query in the route, and its link and status in
   the component.
+
+---
+
+## 18. NOMINEE AGENT (owner request, 2026-12-23)
+
+**An inquiry can name the overseas agent who nominated the business**, and that agent's own login
+then follows the shipment, the way a customer follows theirs on the customer portal.
+
+```
+inquiry.nominee_agent_id   (no client column)   FK → agent, composite with tenant_id, nullable
+```
+
+- **The form:** a **Nominee agent** tick box in the slot beside Goods type; ticked, a searchable
+  dropdown of the workspace's active agents, required. Unticked stores nothing. The inquiry's View
+  shows it. The tick box itself is not stored (`nominated` in `inquiryInputSchema` only makes the
+  agent required).
+- **The agent's screen:** Agent → **Nominated Shipments** (`/agent/shipment`, `AGENT.SHIPMENT`
+  VIEW / EXPORT_PDF): every booking made from an inquiry that names them, on the customer portal's
+  own tabs — Booking, Shipping Order, Cargo Receipt, Shipment Advise, BL — in the same states the
+  customer is shown. Print: the issued shipping order, the sent advise, the BL draft once SUBMITTED
+  or later, and the issued bill as a COPY only.
+- **The shipment only** (owner's choice): never the inquiry, quotation or invoice (what the
+  customer is charged), the customer record, the POs or the carrier booking; and nothing to act on
+  — approving the vessel and writing the BL draft stay with the customer.
+- **Held shut like the customer portal:** `authenticateAgent`, the permission, and RLS — the
+  `agent_nominee_read` policies and `agent_*_v` views of migration 20261223100000, through
+  `app_quotation_nominee`, which answers only which agent nominated a quotation's inquiry. The
+  migration gives `AGENT.SHIPMENT` to every role and login that already had `AGENT.INQUIRY.VIEW`.
+  Test: `agent-shipment.test.ts` (two agents of one workspace, a third of another).

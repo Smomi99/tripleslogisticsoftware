@@ -1422,6 +1422,8 @@ model Agent {
   users          User[]         @relation("AgentUsers")
   quotes         AgentQuote[]
   wonInquiries   Inquiry[]      @relation("InquiryWonAgent")
+  /// Inquiries this agent nominated (owner, 2026-12-23).
+  nominatedInquiries Inquiry[]  @relation("InquiryNomineeAgent")
   salesLeads     SalesLead[]
   blDrafts       BlDraft[]      @relation("BlDraftDeliveryAgent")
   blTemplates    BlTemplate[]   @relation("BlTemplateDeliveryAgent")
@@ -3292,6 +3294,12 @@ model Inquiry {
 
   leadId BigInt? @map("lead_id")
 
+  /// The overseas agent who nominated this business (owner, 2026-12-23): a
+  /// tick box on the form, then the agent. Their own login then shows the
+  /// bookings made from this inquiry — the shipment only, never the prices
+  /// (migration 20261223100000). Null when the business is not nominated.
+  nomineeAgentId BigInt? @map("nominee_agent_id")
+
   /// Written back by §5.5's Price action from the attached rates.
   quotedPrice Decimal? @map("quoted_price") @db.Decimal(18, 4)
 
@@ -3313,6 +3321,7 @@ model Inquiry {
   mode      Mode?         @relation(fields: [modeId], references: [id], onDelete: Restrict)
   goodsType GoodsType?    @relation(fields: [goodsTypeId], references: [id], onDelete: Restrict)
   wonAgent  Agent?        @relation("InquiryWonAgent", fields: [tenantId, wonAgentId], references: [tenantId, id], onDelete: Restrict, map: "inquiry_won_agent_id_fkey")
+  nomineeAgent Agent?     @relation("InquiryNomineeAgent", fields: [tenantId, nomineeAgentId], references: [tenantId, id], onDelete: Restrict, map: "inquiry_nominee_agent_id_fkey")
   currency  Currency?     @relation(fields: [currencyId], references: [id], onDelete: Restrict)
 
   // Tenant-owned targets take the composite tenant-safe FK (§4 rule 10).
@@ -3349,6 +3358,7 @@ model Inquiry {
   @@index([tosId])
   @@index([modeId])
   @@index([wonAgentId])
+  @@index([nomineeAgentId])
   @@map("inquiry")
 }
 

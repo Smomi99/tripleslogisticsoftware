@@ -348,6 +348,19 @@ export const FEATURES: readonly FeatureDefinition[] = [
   // forwarder can give read-only access to a junior at the agent.
   { module: 'AGENT', feature: 'AGENT.INQUIRY', label: 'Agent Inquiry', actions: ['VIEW', 'QUOTE'] },
   /*
+   * The bookings an agent nominated (owner, 2026-12-23): an inquiry that ticks
+   * "Nominated by an agent" names them, and every booking made from it shows
+   * here — Booking, Shipping Order, Cargo Receipt, Shipment Advise and BL, the
+   * shipment only. Never the quotation or the invoice, and nothing to act on.
+   * One feature, since every tab is the same kind of fact.
+   */
+  {
+    module: 'AGENT',
+    feature: 'AGENT.SHIPMENT',
+    label: 'Nominated Shipments',
+    actions: ['VIEW', 'EXPORT_PDF'],
+  },
+  /*
    * docs/MODULE_DOCUMENTATION.md §2.4 — the customer's copy of the BL draft.
    *
    * A child screen: the Menu sheet's Customer column does not list BL Draft

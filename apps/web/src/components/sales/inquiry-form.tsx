@@ -63,6 +63,7 @@ interface InquiryOptions {
   currencies: LookupOption[];
   salesmen: LookupOption[];
   containerSizes: LookupOption[];
+  agents: LookupOption[];
   defaultSalesmanId: string | null;
   canSetOutcome: boolean;
   canViewAll: boolean;
@@ -81,6 +82,7 @@ const EMPTY: InquiryOptions = {
   currencies: [],
   salesmen: [],
   containerSizes: [],
+  agents: [],
   defaultSalesmanId: null,
   canSetOutcome: false,
   canViewAll: false,
@@ -311,6 +313,13 @@ export function InquiryForm({
   const [extraCustomers, setExtraCustomers] = useState<LookupOption[]>([]);
   const [leads, setLeads] = useState<LookupOption[]>([]);
   const [leadId, setLeadId] = useState(inquiry?.leadId ?? seed?.leadId ?? '');
+  /**
+   * Owner, 2026-12-23: an overseas agent nominated this business. Ticked, the
+   * agent is required, and their own login shows the bookings made from it.
+   * Unticking keeps the choice in the box, so ticking again restores it.
+   */
+  const [nominated, setNominated] = useState(inquiry?.nomineeAgentId != null);
+  const [nomineeAgentId, setNomineeAgentId] = useState(inquiry?.nomineeAgentId ?? '');
 
   const hasSeededSalesman = seed?.salesmanId !== undefined && seed.salesmanId !== '';
   useEffect(() => {
@@ -651,6 +660,8 @@ export function InquiryForm({
             remarks,
             salesmanId,
             leadId,
+            nominated,
+            nomineeAgentId: nominated ? nomineeAgentId : '',
             volumes: buildVolumes(),
           },
         },
@@ -961,6 +972,52 @@ export function InquiryForm({
               ))}
             </Select>
           </Field>
+
+          {/*
+            Nominee agent (owner, 2026-12-23). A tick, then the agent, in the
+            slot beside Goods type so nothing else on the form moves. Not a
+            Field: its label is the tick box itself.
+          */}
+          <div className="flex flex-col gap-1.5">
+            <label className="label-field flex cursor-pointer items-center gap-2 max-sm:min-h-9">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-harbour"
+                checked={nominated}
+                onChange={(e) => setNominated(e.target.checked)}
+              />
+              Nominee agent
+            </label>
+            {nominated ? (
+              <Select
+                id="nomineeAgentId"
+                aria-label="Nominee agent"
+                aria-describedby={errorFor('nomineeAgentId') === undefined ? undefined : 'nomineeAgentId-error'}
+                value={nomineeAgentId}
+                onChange={(e) => setNomineeAgentId(e.target.value)}
+              >
+                <option value="">Select an agent</option>
+                {options.agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <p className="text-cell text-steel">Tick if an agent nominated this business.</p>
+            )}
+            {errorFor('nomineeAgentId') !== undefined ? (
+              <p id="nomineeAgentId-error" role="alert" className="text-cell text-alert">
+                {errorFor('nomineeAgentId')}
+              </p>
+            ) : (
+              nominated && (
+                <p className="text-cell text-steel">
+                  This agent will see the shipment on their own login.
+                </p>
+              )
+            )}
+          </div>
 
           {/*
             Commodity and HS code, one pair per row.
