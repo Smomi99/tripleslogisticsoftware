@@ -7,6 +7,7 @@ import {
   type MilestoneSortField,
   type PreAlertDetailDto,
   type PreAlertDocumentKind,
+  type PreAlertEmailState,
   type PreAlertRow,
   type PreAlertView,
   type ShipmentType,
@@ -22,7 +23,7 @@ import { Field, Input, Select } from '@/components/ui/field';
 import { PageHeader } from '@/components/ui/form-layout';
 import { Modal } from '@/components/ui/modal';
 import { Segmented } from '@/components/ui/segmented';
-import { Status } from '@/components/ui/status';
+import { Status, type StatusTone } from '@/components/ui/status';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session';
 import { useMasterList } from '@/lib/use-master-list';
@@ -46,6 +47,13 @@ export function PreAlertScreen() {
   );
 }
 
+/** The row's Status says what became of the email, not only that Send was pressed. */
+const EMAIL_STATUS: Record<PreAlertEmailState, { tone: StatusTone; label: string }> = {
+  SENT: { tone: 'active', label: 'Sent' },
+  WAITING: { tone: 'pending', label: 'Email waiting' },
+  FAILED: { tone: 'overdue', label: 'Email failed' },
+};
+
 function PreAlertList({ mode, onMode }: { mode: ShipmentType; onMode: (m: ShipmentType) => void }) {
   const { can } = useSession();
   const isAir = mode === 'AIR';
@@ -65,8 +73,9 @@ function PreAlertList({ mode, onMode }: { mode: ShipmentType; onMode: (m: Shipme
             <Status tone="pending">Awaiting</Status>
           ) : (
             <div className="flex flex-col">
-              <Status tone="active">
-                Sent <span className="font-mono tabular-nums">{r.lastSent.sentAt.slice(0, 10)}</span>
+              <Status tone={EMAIL_STATUS[r.lastSent.email].tone}>
+                {EMAIL_STATUS[r.lastSent.email].label}{' '}
+                <span className="font-mono tabular-nums">{r.lastSent.sentAt.slice(0, 10)}</span>
               </Status>
               <span className="text-cell text-steel">
                 {r.lastSent.agentName}
@@ -152,6 +161,7 @@ function PreAlertList({ mode, onMode }: { mode: ShipmentType; onMode: (m: Shipme
         <SendModal
           row={sending}
           onClose={() => setSending(null)}
+          onFailed={() => void list.reload()}
           onSent={() => {
             setSending(null);
             void list.reload();
@@ -162,7 +172,17 @@ function PreAlertList({ mode, onMode }: { mode: ShipmentType; onMode: (m: Shipme
   );
 }
 
-function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => void; onSent: () => void }) {
+function SendModal({
+  row,
+  onClose,
+  onSent,
+  onFailed,
+}: {
+  row: PreAlertRow;
+  onClose: () => void;
+  onSent: () => void;
+  onFailed: () => void;
+}) {
   const { authorizedRequest, authorizedUpload, authorizedDownload, can } = useSession();
   const mayUpload = can('CUSTOMER_SERVICE.PRE_ALERT.EDIT');
   const base = `/api/tenant/cs/pre-alerts/${row.shipmentId}`;
@@ -190,6 +210,9 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
       live = false;
     };
   }, [authorizedRequest, base]);
+
+  const nothingToAttach = detail !== null && detail.documents.every((d) => d.source === null);
+  const agentHasNoEmail = detail?.agents.find((a) => a.id === agentId)?.emails.length === 0;
 
   function chooseAgent(id: string): void {
     setAgentId(id);
@@ -219,15 +242,29 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
       .filter((a) => a !== '');
     if (agentId === '') return setError('Choose the agent.');
     if (to.length === 0) return setError('Give at least one email address.');
-    if (chosen.size === 0) return setError('Choose at least one document.');
+    if (chosen.size === 0) {
+      return setError(
+        nothingToAttach
+          ? 'There is no document to send yet. Press Upload beside one, then Send pre-alert.'
+          : 'Tick at least one document.',
+      );
+    }
     setPending(true);
     setError(null);
     try {
-      await authorizedRequest<PreAlertDetailDto>(`${base}/send`, {
+      const data = await authorizedRequest<PreAlertDetailDto>(`${base}/send`, {
         method: 'POST',
         body: { agentId, to, documents: [...chosen] },
       });
-      toast.success(`Pre-alert sent for ${row.bookingCode}`);
+      if (data.sends[0]?.email === 'FAILED') {
+        // Kept on the record, but no letter left: say so, and leave the form as it is.
+        setDetail(data);
+        onFailed();
+        setError('The pre-alert was saved but the email did not go out. Press Send pre-alert to try again.');
+        return;
+      }
+      if (data.mailReady) toast.success(`Pre-alert sent for ${row.bookingCode}`);
+      else toast.error(`Pre-alert saved for ${row.bookingCode}, but not emailed: this server has no mail account set up.`);
       onSent();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not send the pre-alert.');
@@ -250,8 +287,21 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
         <p className="text-body text-steel">{error ?? 'Loading…'}</p>
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {!detail.mailReady && (
+            <p role="status" className="rounded-manifest border border-alert/30 bg-alert/5 px-3 py-2 text-body text-alert md:col-span-2">
+              This server has no mail account set up, so no email will go out. Ask whoever runs the server to add the SMTP
+              settings.
+            </p>
+          )}
           <fieldset className="flex flex-col gap-2">
             <legend className="label-manifest mb-1">Select documents</legend>
+            {nothingToAttach && (
+              <p role="status" className="rounded-manifest border border-signal/30 bg-signal/5 px-3 py-2 text-body text-signal-ink">
+                {mayUpload
+                  ? 'There is no document to send yet. Press Upload beside at least one; it is ticked for you.'
+                  : 'There is no document to send yet, and you may not upload one. Ask someone who can.'}
+              </p>
+            )}
             {detail.documents.map((doc) => {
               const available = doc.source !== null;
               return (
@@ -294,7 +344,7 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
                     </span>
                   </label>
                   {mayUpload && (
-                    <label className="shrink-0 cursor-pointer text-cell text-harbour hover:underline max-sm:-my-2 max-sm:py-2">
+                    <label className="shrink-0 cursor-pointer rounded-full border border-line px-3 py-1 text-cell font-medium text-harbour hover:bg-module-soft max-sm:py-2">
                       {uploading === doc.kind ? 'Uploading…' : doc.source === 'UPLOAD' ? 'Replace' : 'Upload'}
                       <input
                         type="file"
@@ -327,7 +377,11 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
                 ))}
               </Select>
             </Field>
-            <Field id="pre-alert-to" label="Email ID" required hint="Filled from the agent's contacts. Separate addresses with commas.">
+            <Field id="pre-alert-to" label="Email ID" required hint={
+                agentHasNoEmail
+                  ? 'This agent has no contact with an email. Type the address here, or add it in CRM → Agent.'
+                  : "Filled from the agent's contacts. Separate addresses with commas."
+              }>
               <textarea
                 id="pre-alert-to"
                 rows={3}
@@ -344,7 +398,7 @@ function SendModal({ row, onClose, onSent }: { row: PreAlertRow; onClose: () => 
                     <li key={s.id}>
                       <span className="font-mono tabular-nums text-hull">{s.sentAt.slice(0, 10)}</span> to {s.agentName} —{' '}
                       {s.documents.map((k) => PRE_ALERT_DOCUMENT_LABEL[k]).join(', ')}
-                      {s.emailed ? '' : ' (not emailed)'}
+                      {s.email === 'SENT' ? '' : ` (${EMAIL_STATUS[s.email].label.toLowerCase()})`}
                     </li>
                   ))}
                 </ul>

@@ -92,6 +92,13 @@ export interface PreAlertAgentOption {
   coversPod: boolean;
 }
 
+/**
+ * What became of a send's email. WAITING is still in the outbox — for seconds
+ * as a rule, for as long as it takes on a server with no mail account set up.
+ * FAILED could not be queued, or was refused on every try.
+ */
+export type PreAlertEmailState = 'SENT' | 'WAITING' | 'FAILED';
+
 export interface PreAlertSendDto {
   id: string;
   sentAt: string;
@@ -99,7 +106,7 @@ export interface PreAlertSendDto {
   agentName: string;
   to: string[];
   documents: PreAlertDocumentKind[];
-  emailed: boolean;
+  email: PreAlertEmailState;
 }
 
 export interface PreAlertDetailDto {
@@ -109,10 +116,12 @@ export interface PreAlertDetailDto {
   documents: PreAlertDocumentDto[];
   agents: PreAlertAgentOption[];
   sends: PreAlertSendDto[];
+  /** Whether this server has a mail account to send from (SMTP_HOST and the rest). */
+  mailReady: boolean;
 }
 
 export interface PreAlertRow extends MilestoneRow {
   /** The latest send, if any — the sheet's Status. */
-  lastSent: { sentAt: string; agentName: string } | null;
+  lastSent: { sentAt: string; agentName: string; email: PreAlertEmailState } | null;
   sentCount: number;
 }
