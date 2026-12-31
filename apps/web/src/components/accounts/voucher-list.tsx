@@ -41,7 +41,7 @@ export const VOUCHER_STATUS_TONE: Record<JournalEntryStatus, StatusTone> = {
 };
 
 const DESCRIPTION: Record<JournalEntryKind, string> = {
-  JOURNAL: 'Entries written as debits and credits — an opening balance, a correction, a salary accrual.',
+  JOURNAL: 'Entries written as debits and credits — an opening balance, a correction, a salary accrual. Discounts given on debit invoices are here too.',
   EXPENSE: 'Money paid out of a bank or cash account, and what it was spent on — suppliers’ invoices included.',
   INCOME: 'Money deposited into a bank or cash account, and what it was earned from — customers’ invoices included.',
   TRANSFER: 'Money moved between the company’s own bank and cash accounts.',

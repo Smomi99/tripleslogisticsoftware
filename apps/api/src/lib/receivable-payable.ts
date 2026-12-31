@@ -9,7 +9,7 @@ import {
 import { Prisma } from '../generated/prisma/client';
 import type { BaseCurrency } from './currency-rate';
 import { resolveRates } from './currency-rate';
-import { dec, describeLines, money, paymentOf, toBase } from './debit-invoice';
+import { dec, describeLines, isDiscount, money, paymentOf, toBase } from './debit-invoice';
 import type { TenantDb } from './tenant-client';
 
 /**
@@ -19,7 +19,7 @@ import type { TenantDb } from './tenant-client';
  * books (§14) did not change that: a voucher that pays or banks against a
  * party leaves a settlement row beside it, and those rows are documents too.
  *
- *   receivable (customer)          = issued invoices − receipts + opening
+ *   receivable (customer)          = issued invoices − receipts − discounts (§23) + opening
  *   payable (carrier/agent/vendor) = cost blocks of issued invoices − payments + opening
  *   opening                        = the CRM figure − what vouchers settled against it
  *   unbilled                       = money on jobs whose debit invoice is not issued yet
@@ -558,7 +558,7 @@ export async function ledgerEntries(
             paymentDate: true,
             amount: true,
             amountBase: true,
-            journalEntry: { select: { id: true, code: true } },
+            journalEntry: { select: { id: true, code: true, kind: true } },
           },
         },
       },
@@ -585,10 +585,10 @@ export async function ledgerEntries(
         entries.push({
           sortKey: `${at(r.paymentDate)}:2:${r.id.toString().padStart(12, '0')}`,
           date: at(r.paymentDate),
-          kind: 'RECEIPT',
+          kind: isDiscount(r) ? 'DISCOUNT' : 'RECEIPT',
           side: 'RECEIVABLE',
           reference: r.journalEntry?.code ?? inv.code,
-          description: `Received against ${inv.code}`,
+          description: isDiscount(r) ? `Discount on ${inv.code}` : `Received against ${inv.code}`,
           currencyCode: inv.currencyCode,
           amount: money(r.amount.negated()),
           conversionRate: inv.conversionRate.toString(),

@@ -34,7 +34,8 @@ import { VOUCHER_SLUG, VOUCHER_STATUS_TONE } from './voucher-list';
  * it is cancelled with a reason, which also takes back whatever it paid or
  * banked against a party's invoice, and entered again. A draft journal opens
  * in its form, to finish and agree. A posted Income voucher received from
- * someone prints their money receipt (client, 2026-10-28).
+ * someone prints their money receipt (client, 2026-10-28). A journal that
+ * names a party is a discount given on their invoice (§23).
  */
 export function VoucherView({ kind, id }: { kind: JournalEntryKind; id: string }) {
   const { authorizedRequest, authorizedDownload, can } = useSession();
@@ -111,9 +112,11 @@ export function VoucherView({ kind, id }: { kind: JournalEntryKind; id: string }
       onOpenChange={setCancelling}
       title={`Cancel ${entry.code}?`}
       description={
-        entry.settlement !== null
-          ? `The number is kept on the record, and what it ${kind === 'EXPENSE' ? 'paid' : 'received'} against ${entry.settlement.reference} goes back on their ledger.`
-          : 'The number is kept on the record, and it comes out of every balance.'
+        entry.settlement === null
+          ? 'The number is kept on the record, and it comes out of every balance.'
+          : kind === 'JOURNAL'
+            ? `The number is kept on the record, and the discount on ${entry.settlement.reference} is due from the customer again.`
+            : `The number is kept on the record, and what it ${kind === 'EXPENSE' ? 'paid' : 'received'} against ${entry.settlement.reference} goes back on their ledger.`
       }
     >
       <div className="flex flex-col gap-4">
@@ -208,7 +211,7 @@ export function VoucherView({ kind, id }: { kind: JournalEntryKind; id: string }
         </div>
         {entry.party !== null && (
           <div>
-            <p className="label-manifest">{kind === 'EXPENSE' ? 'Pay to' : 'Income From'}</p>
+            <p className="label-manifest">{kind === 'EXPENSE' ? 'Pay to' : kind === 'JOURNAL' ? 'Discount to' : 'Income From'}</p>
             <p className="text-body text-hull">
               {entry.party.name} <span className="text-steel">· {LEDGER_PARTY_LABEL[entry.party.type]}</span>
             </p>

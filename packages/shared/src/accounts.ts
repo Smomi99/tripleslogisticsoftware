@@ -266,6 +266,23 @@ export const debitInvoiceCancelSchema = z.object({
   reason: z.string().trim().min(1, 'Say why this invoice is being cancelled.').max(2000, 'That reason is too long.'),
 });
 
+/**
+ * `Give discount` (owner, 2026-12-31; §23): part or all of what is still due,
+ * let go. In the invoice's own currency; more than is due is refused by the
+ * server, which alone knows what that is.
+ */
+export const debitInvoiceDiscountSchema = z.object({
+  amount: z
+    .string()
+    .trim()
+    .regex(/^\d{1,14}(\.\d{1,4})?$/, 'Use digits, up to four decimal places.')
+    .refine((v) => Number(v) > 0, 'Enter an amount greater than zero.'),
+  discountDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the date picker.'),
+  reason: z.string().trim().min(1, 'Say why the discount is given.').max(500, 'That reason is too long.'),
+});
+export type DebitInvoiceDiscountInput = z.input<typeof debitInvoiceDiscountSchema>;
+export type DebitInvoiceDiscountData = z.output<typeof debitInvoiceDiscountSchema>;
+
 /*
  * `Receive` (sheet N8) now opens the Income sheet (Design.xlsx 2026-09-27):
  * money in is banked by an Income voucher, which records the receipt — see
@@ -445,6 +462,8 @@ export interface DebitInvoiceReceiptDto {
   /** The Income voucher that banked it; null on a receipt from before the books. */
   journalEntryId: string | null;
   journalEntryCode: string | null;
+  /** A discount given, not money received (§23): its voucher is a Journal. */
+  isDiscount: boolean;
   /**
    * What the bank kept of it, in the base: that voucher's Bank Service Charge
    * line (client, 2026-10-21). Read from the books, never stored here. Null
@@ -526,7 +545,9 @@ export interface DebitInvoiceDto {
   lines: DebitInvoiceLineDto[];
   totalAmount: string;
   totalAmountBase: string;
+  /** Money only; what was let go is `discountAmount`. */
   receivedAmount: string;
+  discountAmount: string;
   outstandingAmount: string;
 
   /**
@@ -576,7 +597,9 @@ export interface DebitInvoiceListRow {
   invoiceDate: string;
   totalAmount: string;
   currencyCode: string;
+  /** Money only; what was let go is `discountAmount`. */
   receivedAmount: string;
+  discountAmount: string;
   outstandingAmount: string;
   status: DebitInvoiceStatus;
   displayStatus: DebitInvoiceDisplayStatus;
@@ -773,6 +796,8 @@ export const LEDGER_ENTRY_KINDS = [
   'OPENING',
   'DEBIT_INVOICE',
   'RECEIPT',
+  // §23: what was let go on a debit invoice, by a Journal voucher.
+  'DISCOUNT',
   'SUPPLIER_INVOICE',
   // §14.6: an Expense voucher against a credit invoice, and money in or out
   // against an opening balance.
@@ -790,7 +815,7 @@ export interface LedgerEntryDto {
   reference: string;
   description: string;
   currencyCode: string;
-  /** Positive raises the balance on its side; a receipt is negative. */
+  /** Positive raises the balance on its side; a receipt or a discount is negative. */
   amount: string;
   conversionRate: string | null;
   amountBase: string | null;
@@ -798,7 +823,7 @@ export interface LedgerEntryDto {
   debitInvoiceId: string | null;
   /** A supplier invoice's cost block — what `Make Payment` settles. */
   creditInvoiceId: string | null;
-  /** The voucher behind a receipt, payment or settlement. */
+  /** The voucher behind a receipt, discount, payment or settlement. */
   journalEntryId: string | null;
   journalEntryCode: string | null;
 }

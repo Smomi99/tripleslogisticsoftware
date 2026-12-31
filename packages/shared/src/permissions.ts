@@ -141,6 +141,12 @@ export const ACTIONS = [
    */
   'RECEIVE',
   /*
+   * MODULE_ACCOUNTS §23 (owner, 2026-12-31). Give discount closes what a
+   * customer still owes without any money arriving. Apart from RECEIVE so that
+   * the person who banks the payments cannot also write off the rest of one.
+   */
+  'DISCOUNT',
+  /*
    * CRM → Customer's Email prices (2026-09-29), and Agent's (2026-10-06) —
    * Bulk email on screen since 2026-10-07.
    * Writing to every customer or agent on a filtered list at once is not
@@ -693,7 +699,7 @@ export const FEATURES: readonly FeatureDefinition[] = [
     module: 'ACCOUNTS',
     feature: 'ACCOUNTS.DEBIT_INVOICE',
     label: 'Debit Invoice',
-    actions: [...MASTER, 'SEND', 'EXPORT_PDF', 'CANCEL', 'RECEIVE', 'VIEW_BUY_PRICE'],
+    actions: [...MASTER, 'SEND', 'EXPORT_PDF', 'CANCEL', 'RECEIVE', 'DISCOUNT', 'VIEW_BUY_PRICE'],
   },
   /*
    * The client's sample of 2026-10-18: a letter for the shipper certifying

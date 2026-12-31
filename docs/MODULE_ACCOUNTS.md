@@ -358,6 +358,8 @@ only then are its rows removed — nobody who could see payables loses the scree
 opening, editing, sending, printing the invoice — is `DEBIT_INVOICE.*`. An accounts role therefore
 holds both features. The seed creates the new keys; no existing role is granted them automatically.
 
+**Added 2026-12-31:** `DEBIT_INVOICE.DISCOUNT`, for **Give discount** (§23).
+
 ---
 
 ## 7. API — `/api/tenant/accounts`
@@ -375,6 +377,7 @@ holds both features. The seed creates the new keys; no existing role is granted 
 | GET | `/debit-invoices/:id/pdf` | `.EXPORT_PDF` |
 | POST | `/debit-invoices/:id/cancel` | `.CANCEL` — reason required |
 | ~~POST~~ | ~~`/debit-invoices/:id/receipts`~~ | removed in v2 — `Receive` opens Income (§14.6) |
+| POST | `/debit-invoices/:id/discount` | `.DISCOUNT` — closes what is due, or part of it, with no money (§23) |
 | POST / GET | `/debit-invoices/:id/costs/:costId/file` | `.EDIT` + `.VIEW_BUY_PRICE` / `.VIEW_BUY_PRICE` |
 | GET | `/receivable-payable` | `RECEIVABLE_PAYABLE.VIEW` |
 | GET | `/receivable-payable/:partyType/:partyId` | `RECEIVABLE_PAYABLE.VIEW` — the ledger |
@@ -1233,3 +1236,58 @@ Tests: `routes/accounts.test.ts`, "Select Bank on the debit invoice", 4 cases:
 - a save that leaves the field out keeps the account; `null` clears it and removes the block from the PDF
 - refusals: workspace B's account, and a switched-off account on a new invoice. A switched-off account
   the invoice already prints is kept.
+
+---
+
+## 23. DEBIT INVOICE — Give discount (owner, 2026-12-31)
+
+**The request.** Some invoices stayed *Partially received* over a small amount (17.02 USD, 750.00 BDT) the
+customer had been let off. Nothing on screen could close them, short of recording money that never came.
+
+**As built.** No table or column changes; one new permission.
+
+- **The button.** **Give discount** shows on an issued invoice with an amount due: on the Debit Invoice
+  list, and beside *Receive* on the invoice page. It opens on the full due, with a date and a reason
+  (required). A smaller amount leaves the rest due. More than is due is refused.
+- **What the screens say.** The list shows "750.00 discount" under the invoice amount, in place of "750.00
+  due". The invoice page, the popup and the customer's ledger show the discount apart from the money
+  received. An invoice closed this way reads *Received*. A discount has no money receipt.
+- **Undoing it.** Cancel its voucher on Transaction → Journal (`ACCOUNTS.JOURNAL.CANCEL`), and the amount
+  is due again. An invoice with a discount cannot be cancelled or repriced until then, as with a receipt
+  (§3.7); the refusal names the voucher to cancel.
+- **A bank fee is not a discount.** Where the bank kept a fee from the transfer, use *Bank charge* on
+  Receive (§14.15).
+
+**The books.** A posted Journal voucher, Dr *Discount*, Cr an income category, and a `debit_invoice_receipt`
+row that closes the due. No bank or cash account moves.
+
+- The income category is the one the invoice's latest money was banked to, else the booking's service
+  (§14.5), else Uncategorized Income.
+- Both sides are the invoice's own base amount for what is closed, so there is never an exchange
+  difference. The discount that closes the invoice takes the base still open, so no cent is left over.
+- A receipt row is a discount when its voucher is a `JOURNAL`; no other journal settles an invoice.
+- With *Discount* switched off in the Chart of accounts, giving one is refused.
+
+**The statements.**
+
+| Statement | Effect |
+|---|---|
+| Income Statement, accrual | the amount under *Less: Discounts*; profit falls by it |
+| Income Statement, cash basis | revenue and discount rise alike; profit does not change |
+| Balance Sheet | the receivable and the profit fall together |
+| Cash Flow Statement | nothing |
+
+The invoice's own gross profit and Shipment Profitability do not change, as with a bank charge.
+
+**Permission.** `ACCOUNTS.DEBIT_INVOICE.DISCOUNT` (migration
+`20261231100000_debit_invoice_discount_permission`), so receiving money and letting it go can be given to
+different people. No role is granted it: a superadmin already has it, and anyone else gets it on the Roles
+or User Permissions matrix.
+
+**API.** `POST /debit-invoices/:id/discount` with `{ amount, discountDate, reason }`; returns the invoice.
+Refusals: `NOT_ISSUED`, `NOTHING_DUE`, `OVER_DISCOUNT`. The invoice row is locked while it runs, so two
+people cannot give the same discount. The list and the invoice carry `discountAmount`, and
+`receivedAmount` is money only.
+
+Tests: `routes/ledger.test.ts`, "Give discount on a debit invoice (§23)", including workspace B; and
+`routes/income-statement.test.ts`, "a discount given on an invoice".

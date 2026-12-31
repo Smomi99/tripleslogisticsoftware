@@ -3,6 +3,8 @@ import {
   BANK_CHARGE_ACCOUNT_KEY,
   CODE_PREFIX,
   DEBIT_NORMAL,
+  type DebitInvoiceDiscountData,
+  DISCOUNT_ACCOUNT_KEY,
   formatCode,
   INCOME_FROM_PARTY_TYPES,
   isoCurrency,
@@ -1029,6 +1031,153 @@ export async function createEntry(
   const total = await writeLines(db, { tenantId, userId, entryId, lines });
   await db.journalEntry.update({ where: { id: entryId }, data: { totalAmount: total } });
   return entryId;
+}
+
+// ----------------------------------------------------- Give discount (§23)
+
+/**
+ * The income category a discount comes off: the one the invoice's money was
+ * banked to, else the booking's service (§14.5), else Uncategorized Income.
+ */
+function discountedIncome(accounts: AccountRow[], bankedTo: bigint | null, service: ServiceKey | null): AccountRow {
+  const keyed = (key: string) => accounts.find((a) => a.systemKey === key);
+  const choices = [
+    bankedTo === null ? undefined : accounts.find((a) => a.id === bankedTo),
+    service === null ? undefined : keyed(`INCOME.SERVICE.${service}`),
+    keyed('INCOME.UNCATEGORIZED'),
+  ];
+  const found = choices.find((a) => a !== undefined && isUsable(a));
+  if (found === undefined) {
+    throw HttpError.badRequest('Switch Uncategorized Income on in the Chart of accounts, so the discount has an income category.');
+  }
+  return found;
+}
+
+/** The Discount ledger, or the first sub ledger in use where a workspace has split it. */
+function discountAccount(accounts: AccountRow[]): AccountRow {
+  const found = accounts.find(
+    (a) => (a.systemKey === DISCOUNT_ACCOUNT_KEY || a.parent?.systemKey === DISCOUNT_ACCOUNT_KEY) && isUsable(a),
+  );
+  if (found === undefined) {
+    throw HttpError.badRequest('Discount is switched off in the Chart of accounts. Switch it on to give one.');
+  }
+  return found;
+}
+
+/**
+ * `Give discount` on a debit invoice (owner, 2026-12-31): what is still due,
+ * or part of it, let go. A posted Journal voucher — Dr Discount, Cr the income
+ * category — and the receipt row that closes the due. No bank or cash account
+ * moves. Cancelling the voucher puts the due back (`unsettle`).
+ *
+ * Both sides are the invoice base the discount closes, so nothing is left to
+ * read as an exchange difference (lib/income-statement).
+ */
+export async function giveDiscount(
+  db: TenantDb,
+  args: { tenantId: bigint; userId: bigint; invoiceId: bigint; input: DebitInvoiceDiscountData },
+): Promise<void> {
+  const { tenantId, userId, invoiceId, input } = args;
+  // Held to the end of the transaction, so two people cannot both let the same due go.
+  await db.$queryRaw`SELECT id FROM debit_invoice WHERE tenant_id = ${tenantId} AND id = ${invoiceId} FOR UPDATE`;
+  const invoice = await db.debitInvoice.findFirst({
+    where: { id: invoiceId, deletedAt: null },
+    select: {
+      id: true,
+      code: true,
+      status: true,
+      customerId: true,
+      currencyCode: true,
+      conversionRate: true,
+      totalAmount: true,
+      totalAmountBase: true,
+      shipment: { select: { shipmentType: true, loadingType: true } },
+      receipts: {
+        where: { deletedAt: null },
+        orderBy: { id: 'desc' },
+        select: {
+          amount: true,
+          amountBase: true,
+          journalEntry: {
+            select: {
+              lines: {
+                where: { deletedAt: null, credit: { gt: 0 }, ledgerAccount: { accountType: 'INCOME' } },
+                orderBy: { credit: 'desc' },
+                take: 1,
+                select: { ledgerAccountId: true },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (invoice === null) throw HttpError.notFound('Debit invoice not found.');
+  if (invoice.status !== 'ISSUED') {
+    throw new HttpError(
+      409,
+      'NOT_ISSUED',
+      invoice.status === 'DRAFT'
+        ? `${invoice.code} is still a draft. Change its price instead of giving a discount.`
+        : `${invoice.code} was cancelled.`,
+    );
+  }
+
+  const amount = dec(input.amount);
+  const { outstanding } = paymentOf(invoice.totalAmount, invoice.receipts);
+  if (outstanding.isZero()) throw new HttpError(409, 'NOTHING_DUE', `Nothing is due on ${invoice.code} any more.`);
+  if (amount.greaterThan(outstanding)) {
+    throw new HttpError(
+      409,
+      'OVER_DISCOUNT',
+      `That is more than the ${invoice.currencyCode} ${outstanding.toFixed(2)} still due on ${invoice.code}.`,
+    );
+  }
+  // As a receipt does (§3.4): the one that closes the invoice takes the base still open.
+  const closedBase = invoice.receipts.reduce((s, r) => s.plus(r.amountBase), ZERO);
+  const amountBase = amount.equals(outstanding)
+    ? invoice.totalAmountBase.minus(closedBase)
+    : toBase(amount, invoice.conversionRate);
+
+  await ensureChart(db, tenantId, userId);
+  const accounts = await loadAccounts(db);
+  const bankedTo = invoice.receipts.flatMap((r) => r.journalEntry?.lines ?? [])[0]?.ledgerAccountId ?? null;
+  const base = amountBase.toFixed(4);
+  const entryId = await createEntry(db, {
+    tenantId,
+    userId,
+    posting: true,
+    input: {
+      kind: 'JOURNAL',
+      entryDate: input.discountDate,
+      description: `Discount on ${invoice.code}: ${input.reason}`,
+      post: true,
+      lines: [
+        { ledgerAccountId: discountAccount(accounts).id.toString(), debit: base, credit: '0' },
+        {
+          ledgerAccountId: discountedIncome(accounts, bankedTo, serviceKeyOf(invoice.shipment)).id.toString(),
+          debit: '0',
+          credit: base,
+        },
+      ],
+    },
+  });
+  await db.journalEntry.update({
+    where: { id: entryId },
+    data: { partyType: 'CUSTOMER', ...partyColumns('CUSTOMER', invoice.customerId) },
+  });
+  await db.debitInvoiceReceipt.create({
+    data: {
+      tenantId,
+      debitInvoiceId: invoice.id,
+      journalEntryId: entryId,
+      paymentDate: new Date(`${input.discountDate}T00:00:00.000Z`),
+      amount,
+      amountBase,
+      createdBy: userId,
+      updatedBy: userId,
+    },
+  });
 }
 
 // ------------------------------------------------------------ the reads

@@ -962,6 +962,152 @@ describe('Receive against a debit invoice (§14.6)', () => {
   });
 });
 
+describe('Give discount on a debit invoice (§23)', () => {
+  // USD 1,000 billed, 982.98 paid, and the last 17.02 let go.
+  const give = (body: object, on = debitInvoiceId, by = asA()) =>
+    by.post(`/debit-invoices/${on}/discount`).send({ discountDate: TODAY, reason: 'Agreed by phone', ...body });
+  const invoice = async () => (await asA().get(`/debit-invoices/${debitInvoiceId}`)).body.data;
+  const listRow = async () =>
+    ((await asA().get('/debit-invoices')).body.data as { id: string }[]).find((r) => r.id === debitInvoiceId);
+  let receiptVoucher: string;
+  let discountVoucher: string;
+
+  beforeAll(async () => {
+    const banked = fixed4(D('982.98').times(usdRate));
+    const res = await asA()
+      .post('/income')
+      .send({
+        entryDate: TODAY,
+        moneyAccountId: bank,
+        amount: banked,
+        // Not the booking's service (Sea FCL): the discount follows the money's own category.
+        lines: [{ ledgerAccountId: account('INCOME.SERVICE.CUSTOMS'), amount: banked }],
+        settlement: { partyType: 'CUSTOMER', partyId: A.customerId.toString(), against: 'INVOICE', documentId: debitInvoiceId, amount: '982.98' },
+      });
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(201);
+    receiptVoucher = res.body.data.id;
+  });
+
+  it('needs its own grant: being able to receive money is not enough', async () => {
+    const row = await owner.user.findFirstOrThrow({ where: { tenantId: A.tenantId, code: 'USR-CA' }, select: { id: true } });
+    const token = (permissions: string[]) =>
+      signAccessToken({ sub: row.id.toString(), tenantId: A.tenantId.toString(), isSuperadmin: false, permissions, tokenVersion: 0 });
+    const cashier = await token(['ACCOUNTS.DEBIT_INVOICE.VIEW', 'ACCOUNTS.DEBIT_INVOICE.EDIT', 'ACCOUNTS.DEBIT_INVOICE.RECEIVE', 'ACCOUNTS.INCOME.CREATE', 'ACCOUNTS.JOURNAL.CREATE']);
+    expect((await give({ amount: '1' }, debitInvoiceId, as(cashier, SLUG_A))).status).toBe(403);
+    expect((await invoice()).outstandingAmount).toBe('17.0200');
+  });
+
+  it('refuses more than is due, nothing at all, and a discount with no reason', async () => {
+    const over = await give({ amount: '17.03' });
+    expect(over.status).toBe(409);
+    expect(over.body.error).toMatchObject({ code: 'OVER_DISCOUNT', message: expect.stringContaining('USD 17.02') });
+    expect((await give({ amount: '0' })).status).toBe(400);
+    expect((await give({ amount: '17.02', reason: '  ' })).status).toBe(400);
+    expect((await invoice()).discountAmount).toBe('0.0000');
+  });
+
+  it('closes the invoice with no money moved: Dr Discount, Cr the income category', async () => {
+    const before = [await moneyBalance(bank), await moneyBalance(cash)];
+    const res = await give({ amount: '17.02' });
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(201);
+    expect(res.body.data).toMatchObject({
+      displayStatus: 'PAID',
+      receivedAmount: '982.9800',
+      discountAmount: '17.0200',
+      outstandingAmount: '0.0000',
+      sellEditable: false,
+      cancellable: false,
+    });
+    expect(res.body.data.receipts.map((r: { isDiscount: boolean; amount: string }) => [r.isDiscount, r.amount])).toEqual([
+      [false, '982.9800'],
+      [true, '17.0200'],
+    ]);
+    expect(await listRow()).toMatchObject({ displayStatus: 'PAID', receivedAmount: '982.9800', discountAmount: '17.0200' });
+    expect([await moneyBalance(bank), await moneyBalance(cash)]).toEqual(before);
+
+    discountVoucher = res.body.data.receipts[1].journalEntryId;
+    const voucher = (await asA().get(`/journal/${discountVoucher}`)).body.data;
+    const base = fixed4(D(1000).times(usdRate).minus(D('982.98').times(usdRate).toDecimalPlaces(4)));
+    expect(voucher).toMatchObject({
+      kind: 'JOURNAL',
+      status: 'POSTED',
+      party: { type: 'CUSTOMER', id: A.customerId.toString() },
+      settlement: { reference: res.body.data.code, amount: '17.0200', currencyCode: 'USD' },
+      description: `Discount on ${res.body.data.code}: Agreed by phone`,
+      totalAmount: base,
+    });
+    expect(voucher.lines.map((l: { ledgerAccountId: string; debit: string; credit: string }) => [l.ledgerAccountId, l.debit, l.credit])).toEqual([
+      [account('EXPENSE.DISCOUNT'), base, '0.0000'],
+      [account('INCOME.SERVICE.CUSTOMS'), '0.0000', base],
+    ]);
+  });
+
+  it('nets the customer to exactly zero, and calls itself a discount on their ledger', async () => {
+    const res = await asA().get(`/receivable-payable/CUSTOMER/${A.customerId}`);
+    expect(res.status).toBe(200);
+    const entries = res.body.data.entries as { kind: string; description: string; amountBase: string; debitInvoiceId: string | null; journalEntryId: string | null }[];
+    const mine = entries.filter((e) => e.debitInvoiceId === debitInvoiceId);
+    expect(mine.map((e) => e.kind)).toEqual(['DEBIT_INVOICE', 'RECEIPT', 'DISCOUNT']);
+    expect(mine[2]).toMatchObject({ description: expect.stringMatching(/^Discount on DN-/), journalEntryId: discountVoucher });
+    expect(mine.reduce((sum, e) => sum.plus(e.amountBase), D(0)).toString()).toBe('0');
+  });
+
+  it('gives nothing more once nothing is due, and names what has to be cancelled first', async () => {
+    const again = await give({ amount: '1' });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('NOTHING_DUE');
+    const cancel = await asA().post(`/debit-invoices/${debitInvoiceId}/cancel`).send({ reason: 'x' });
+    expect(cancel.status).toBe(409);
+    expect(cancel.body.error.message).toContain('a discount given');
+    expect(cancel.body.error.message).toContain('Income and Journal vouchers');
+  });
+
+  it('has no money receipt, and is due again once its voucher is cancelled', async () => {
+    expect((await asA().get(`/income/${discountVoucher}/money-receipt`)).status).toBe(404);
+    expect((await asA().post(`/journal/${discountVoucher}/cancel`).send({ reason: 'They paid after all' })).status).toBe(200);
+    expect(await invoice()).toMatchObject({ displayStatus: 'PARTIAL', discountAmount: '0.0000', outstandingAmount: '17.0200' });
+  });
+
+  it('may be part of the due, on an invoice nothing was received on: the booking’s service is the category', async () => {
+    expect((await asA().post(`/income/${receiptVoucher}/cancel`).send({ reason: 'Wrong invoice' })).status).toBe(200);
+    const res = await give({ amount: '40' });
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(201);
+    expect(res.body.data).toMatchObject({ displayStatus: 'PARTIAL', receivedAmount: '0.0000', discountAmount: '40.0000', outstandingAmount: '960.0000' });
+    const id = res.body.data.receipts[0].journalEntryId;
+    const base = fixed4(D(40).times(usdRate));
+    const lines = (await asA().get(`/journal/${id}`)).body.data.lines as { ledgerAccountId: string; credit: string }[];
+    expect(lines[1]).toMatchObject({ ledgerAccountId: account('INCOME.SERVICE.SEA_FCL'), credit: base });
+
+    const locked = await asA().post(`/debit-invoices/${debitInvoiceId}/cancel`).send({ reason: 'x' });
+    expect(locked.body.error.message).toContain('A discount has been given');
+    expect((await asA().post(`/journal/${id}/cancel`).send({ reason: 'Done' })).status).toBe(200);
+    expect(await invoice()).toMatchObject({ displayStatus: 'UNPAID', receipts: [], sellEditable: true });
+  });
+
+  it('refuses while Discount is switched off, and leaves the invoice as it was', async () => {
+    const off = account('EXPENSE.DISCOUNT');
+    expect((await asA().post(`/chart/${off}/toggle-status`)).body.data.isActive).toBe(false);
+    const res = await give({ amount: '40' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain('switched off');
+    expect((await asA().post(`/chart/${off}/toggle-status`)).body.data.isActive).toBe(true);
+    expect((await invoice()).receipts).toEqual([]);
+  });
+
+  it('lets only one of two people give the same discount', async () => {
+    const both = await Promise.all([give({ amount: '1000' }), give({ amount: '1000' })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    const made = await invoice();
+    expect(made.receipts).toHaveLength(1);
+    expect((await asA().post(`/journal/${made.receipts[0].journalEntryId}/cancel`).send({ reason: 'Done' })).status).toBe(200);
+  });
+
+  it('is not reachable from workspace B (§7A rule 4)', async () => {
+    expect((await give({ amount: '1' }, debitInvoiceId, asB())).status).toBe(404);
+    expect((await invoice()).receipts).toEqual([]);
+  });
+});
+
 describe('the opening balance, settled (§14.6)', () => {
   it('pays off part of what CRM says we owed the vendor before the system', async () => {
     const docs = await asA().get(`/vouchers/open-documents?partyType=VENDOR&partyId=${A.vendorId}`);

@@ -40,6 +40,8 @@ import {
   withEveryType,
 } from './cost-blocks';
 import { DISPLAY_STATUS_TONE, fmt, money, previewLine } from './format';
+import { GiveDiscount, useCanGiveDiscount } from './give-discount';
+import { ReceiptVoucher } from './invoice-detail';
 import { useMoneyReceipt } from './money-receipt';
 
 /**
@@ -180,6 +182,8 @@ export function DebitInvoiceForm({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const moneyReceipt = useMoneyReceipt();
+  const [discounting, setDiscounting] = useState(false);
+  const canGiveDiscount = useCanGiveDiscount();
 
   const isNew = invoice === null;
   const canEdit = isNew
@@ -620,7 +624,8 @@ export function DebitInvoiceForm({
           </div>
           {invoice !== null && !invoice.sellEditable && invoice.status !== 'CANCELLED' && (
             <p className="text-cell text-signal">
-              Money has been received, so the bill is fixed. The cost side can still change.
+              {invoice.receipts.every((r) => r.isDiscount) ? 'A discount has been given' : 'Money has been received'}, so the
+              bill is fixed. The cost side can still change.
             </p>
           )}
         </div>
@@ -683,6 +688,12 @@ export function DebitInvoiceForm({
                 <span className="label-manifest mr-2">Received</span>
                 <span className="font-mono tabular-nums">{money(invoice.currencyCode, invoice.receivedAmount)}</span>
               </span>
+              {Number(invoice.discountAmount) > 0 && (
+                <span>
+                  <span className="label-manifest mr-2">Discount</span>
+                  <span className="font-mono tabular-nums">{money(invoice.currencyCode, invoice.discountAmount)}</span>
+                </span>
+              )}
               <span>
                 <span className="label-manifest mr-2">Outstanding</span>
                 <span className="font-mono tabular-nums">{money(invoice.currencyCode, invoice.outstandingAmount)}</span>
@@ -691,34 +702,31 @@ export function DebitInvoiceForm({
                 {PAYMENT_STATUS_LABEL[invoice.paymentStatus]}
               </Status>
             </p>
-            {invoice.paymentStatus !== 'PAID' && can('ACCOUNTS.DEBIT_INVOICE.RECEIVE') && can('ACCOUNTS.INCOME.CREATE') && (
-              <Link
-                href={`/accounts/income/new?debitInvoice=${invoice.id}` as Route}
-                className="mt-2 inline-block text-body text-harbour hover:underline"
-              >
-                Receive
-              </Link>
-            )}
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+              {invoice.paymentStatus !== 'PAID' && can('ACCOUNTS.DEBIT_INVOICE.RECEIVE') && can('ACCOUNTS.INCOME.CREATE') && (
+                <Link
+                  href={`/accounts/income/new?debitInvoice=${invoice.id}` as Route}
+                  className="text-body text-harbour hover:underline"
+                >
+                  Receive
+                </Link>
+              )}
+              {canGiveDiscount(invoice) && (
+                <Button variant="text" size="inline" className="text-body" onClick={() => setDiscounting(true)}>
+                  Give discount
+                </Button>
+              )}
+            </div>
             {invoice.receipts.length > 0 && (
               <ul className="mt-2 flex flex-col gap-1">
                 {invoice.receipts.map((r) => (
                   <li key={r.id} className="font-mono text-cell tabular-nums text-steel">
                     {r.paymentDate} · {money(invoice.currencyCode, r.amount)}
-                    {r.journalEntryId !== null && (
-                      <>
-                        {' · '}
-                        {can('ACCOUNTS.INCOME.VIEW') ? (
-                          <Link href={`/accounts/income/${r.journalEntryId}` as Route} className="text-harbour hover:underline">
-                            {r.journalEntryCode}
-                          </Link>
-                        ) : (
-                          r.journalEntryCode
-                        )}
-                      </>
-                    )}
+                    {r.isDiscount && ' · Discount'}
+                    <ReceiptVoucher receipt={r} />
                     {r.bankChargeBase !== null && ` · Bank charge ${money(baseCode, r.bankChargeBase)}`}
                     {/* What the customer is handed for this money (client, 2026-10-28). */}
-                    {r.journalEntryId !== null && can('ACCOUNTS.INCOME.VIEW') && (
+                    {r.journalEntryId !== null && !r.isDiscount && can('ACCOUNTS.INCOME.VIEW') && (
                       <>
                         {' · '}
                         <Button
@@ -832,6 +840,15 @@ export function DebitInvoiceForm({
           )}
         </div>
       </section>
+
+      <GiveDiscount
+        invoice={discounting ? invoice : null}
+        onClose={() => setDiscounting(false)}
+        onGiven={(next) => {
+          setDiscounting(false);
+          onSaved(next);
+        }}
+      />
 
       <Modal
         open={cancelOpen}

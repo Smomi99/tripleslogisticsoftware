@@ -76,9 +76,10 @@ export default function LedgerPage({ params }: { params: Promise<{ partyType: st
   const canReceiveOpening = can('ACCOUNTS.INCOME.CREATE');
   const partyRef = `${ledger.partyType}:${ledger.partyId}`;
 
-  /** Where a receipt, payment or settlement's voucher lives. */
+  /** Where a receipt, discount, payment or settlement's voucher lives. */
   const voucherHref = (e: LedgerEntryDto): Route | null => {
     if (e.journalEntryId === null) return null;
+    if (e.kind === 'DISCOUNT') return can('ACCOUNTS.JOURNAL.VIEW') ? (`/accounts/journal/${e.journalEntryId}` as Route) : null;
     const incoming = e.kind === 'RECEIPT' || (e.kind === 'OPENING_SETTLEMENT' && e.side === 'RECEIVABLE');
     const feature = incoming ? 'ACCOUNTS.INCOME.VIEW' : 'ACCOUNTS.EXPENSE.VIEW';
     if (!can(feature)) return null;

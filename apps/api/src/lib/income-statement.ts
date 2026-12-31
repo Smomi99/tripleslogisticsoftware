@@ -40,7 +40,8 @@ import type { TenantDb } from './tenant-client';
  * moved beyond the document's booked base is the exchange difference, and
  * that is real: it becomes Foreign Exchange Gain or Loss on the voucher date.
  * A bank charge on one (MODULE_ACCOUNTS §14.15) is neither: it is the bank's
- * fee, and counts as Bank Charges like any other.
+ * fee, and counts as Bank Charges like any other. Nor is a discount given on
+ * an invoice (§23): it closes the due without cash, and counts as Discounts.
  */
 
 // ---------------------------------------------------------------- mapping
@@ -262,10 +263,20 @@ const SETTLES = Prisma.sql`(
 const IS_BANK_CHARGE = Prisma.sql`COALESCE(la.system_key, '') = ${BANK_CHARGE_ACCOUNT_KEY}`;
 
 /**
- * The lines accrual leaves out: a settling voucher's, but for its bank charge,
- * which is a cost of its own and not part of the exchange difference.
+ * The Discount line of a `Give discount` voucher (§23) — the only journal that
+ * ever settles anything, so its expense line is the discount. Needs je and la.
  */
-const SETTLEMENT_LINE = Prisma.sql`(${SETTLES} AND NOT ${IS_BANK_CHARGE})`;
+const IS_DISCOUNT = Prisma.sql`(je.kind = 'JOURNAL' AND la.account_type = 'EXPENSE')`;
+
+/** A settling voucher's own cost, beside what it settled. */
+const IS_OWN_COST = Prisma.sql`(${IS_BANK_CHARGE} OR ${IS_DISCOUNT})`;
+
+/**
+ * The lines accrual leaves out: a settling voucher's, but for its bank charge
+ * or discount, which is a cost of its own and not part of the exchange
+ * difference.
+ */
+const SETTLEMENT_LINE = Prisma.sql`(${SETTLES} AND NOT ${IS_OWN_COST})`;
 
 /** The voucher's party, whichever of the four it names. Needs je, and the four joins below. */
 export const PARTY_NAME = Prisma.sql`COALESCE(cu.name, ag.name, ca.name, ve.name)`;
@@ -306,7 +317,7 @@ function settlementVouchers(db: TenantDb, tenantId: bigint, when: Prisma.Sql): P
               JOIN ledger_account la ON la.tenant_id = jl.tenant_id AND la.id = jl.ledger_account_id
              WHERE jl.tenant_id = je.tenant_id AND jl.journal_entry_id = je.id AND jl.deleted_at IS NULL
                AND la.account_type IN ('INCOME', 'EXPENSE')
-               AND NOT ${IS_BANK_CHARGE}) AS pl,
+               AND NOT ${IS_OWN_COST}) AS pl,
            (SELECT COALESCE(SUM(r.amount_base), 0) FROM debit_invoice_receipt r
              WHERE r.tenant_id = je.tenant_id AND r.journal_entry_id = je.id AND r.deleted_at IS NULL) AS received,
            (SELECT COALESCE(SUM(sp.amount_base), 0) FROM supplier_payment sp
@@ -330,7 +341,8 @@ function settlementVouchers(db: TenantDb, tenantId: bigint, when: Prisma.Sql): P
 /*
  * The exchange difference a settlement realised. Income vouchers: cash in
  * (pl) less the invoice base it settled. Expense vouchers: pl is the cash
- * out, negative; adding the cost base it settled leaves what was saved.
+ * out, negative; adding the cost base it settled leaves what was saved. A
+ * discount books exactly the base it closed, so it realises none.
  * Positive is a gain, negative a loss.
  */
 const exchangeOf = (row: SettlementRow): Prisma.Decimal => dec(row.pl).plus(dec(row.paid)).minus(dec(row.received));

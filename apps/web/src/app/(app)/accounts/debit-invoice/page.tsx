@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { DISPLAY_STATUS_TONE, money } from '@/components/accounts/format';
+import { GiveDiscount, useCanGiveDiscount } from '@/components/accounts/give-discount';
 import { DebitInvoiceDetail } from '@/components/accounts/invoice-detail';
 import { Button } from '@/components/ui/button';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
@@ -33,8 +34,9 @@ import { useMasterList } from '@/lib/use-master-list';
  * raised by hand with `Create New`. The row actions are the sheet's:
  * `Receive`, `Edit` and `Cancel`. Receive opens the Income sheet
  * (Design.xlsx 2026-09-27, N8's link), so the money is banked by a voucher
- * and the bank balance moves with it (§14.6). The invoice number opens the
- * invoice in a popup, to read without leaving the list.
+ * and the bank balance moves with it (§14.6). `Give discount` lets go of what
+ * is still due (owner, 2026-12-31; §23). The invoice number opens the invoice
+ * in a popup, to read without leaving the list.
  */
 
 export default function DebitInvoiceListPage() {
@@ -48,11 +50,13 @@ export default function DebitInvoiceListPage() {
     'desc',
   );
   const [viewing, setViewing] = useState<string | null>(null);
+  const [discounting, setDiscounting] = useState<DebitInvoiceListRow | null>(null);
   const [cancelling, setCancelling] = useState<DebitInvoiceListRow | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
   const canViewQuotation = can('CUSTOMER_SERVICE.QUOTATION.VIEW');
+  const canGiveDiscount = useCanGiveDiscount();
 
   const columns: DataTableColumn<DebitInvoiceListRow>[] = useMemo(
     () => [
@@ -97,6 +101,11 @@ export default function DebitInvoiceListPage() {
             {r.displayStatus === 'PARTIAL' && (
               <span className="font-mono text-cell tabular-nums text-steel">
                 {money(null, r.outstandingAmount)} due
+              </span>
+            )}
+            {Number(r.discountAmount) > 0 && (
+              <span className="font-mono text-cell tabular-nums text-steel">
+                {money(null, r.discountAmount)} discount
               </span>
             )}
           </div>
@@ -229,6 +238,11 @@ export default function DebitInvoiceListPage() {
                   Receive
                 </Link>
               )}
+            {canGiveDiscount(row) && (
+              <Button variant="text" size="inline" onClick={() => setDiscounting(row)}>
+                Give discount
+              </Button>
+            )}
             <Link
               href={`/accounts/debit-invoice/${row.id}` as Route}
               className="text-body text-harbour hover:underline"
@@ -275,6 +289,15 @@ export default function DebitInvoiceListPage() {
       />
 
       <DebitInvoiceDetail id={viewing} onClose={() => setViewing(null)} />
+
+      <GiveDiscount
+        invoice={discounting}
+        onClose={() => setDiscounting(null)}
+        onGiven={() => {
+          setDiscounting(null);
+          void list.reload();
+        }}
+      />
 
       {/* ------------------------------------------------- Cancel (P8) */}
       <Modal
