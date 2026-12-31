@@ -58,6 +58,12 @@ export const MONEY_LEDGER_KEYS = ['ASSET.BANK', 'ASSET.CASH'] as const;
  */
 export const BANK_CHARGE_ACCOUNT_KEY = 'EXPENSE.OPERATING.BANK_CHARGE';
 
+/**
+ * Where a discount given on a debit invoice is booked (owner, 2026-12-31): the
+ * predefined Discount ledger, the Income Statement's "Less: Discounts".
+ */
+export const DISCOUNT_ACCOUNT_KEY = 'EXPENSE.DISCOUNT';
+
 /** The four Transaction screens (Menu M9–M12). */
 export const JOURNAL_ENTRY_KINDS = ['JOURNAL', 'EXPENSE', 'INCOME', 'TRANSFER'] as const;
 export type JournalEntryKind = (typeof JOURNAL_ENTRY_KINDS)[number];

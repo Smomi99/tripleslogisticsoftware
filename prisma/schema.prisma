@@ -7062,6 +7062,9 @@ model DebitInvoiceCostLine {
 }
 
 /// client: "Receive" (Debit note (Other), rows 15-20)
+///
+/// Also a discount given on the invoice (owner, 2026-12-31; §23): it closes
+/// the due the same way, and its voucher is a Journal rather than an Income.
 model DebitInvoiceReceipt {
   tenantId       BigInt   @map("tenant_id")
   id             BigInt   @id @default(autoincrement())
@@ -7073,8 +7076,9 @@ model DebitInvoiceReceipt {
   /// At the invoice's frozen rate (§3.4), so a fully received invoice closes
   /// to zero in both columns of the Receivable-Payable list.
   amountBase     Decimal  @map("amount_base") @db.Decimal(18, 4)
-  /// The Income voucher that banked this money (§14.6). Null only on the
-  /// receipts recorded by the old Receive form, before money was booked.
+  /// The Income voucher that banked this money (§14.6), or the Journal voucher
+  /// that booked this discount (§23). Null only on the receipts recorded by the
+  /// old Receive form, before money was booked.
   journalEntryId BigInt?  @map("journal_entry_id")
 
   isActive  Boolean   @default(true) @map("is_active")

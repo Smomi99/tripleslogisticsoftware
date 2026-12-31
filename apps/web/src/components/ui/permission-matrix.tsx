@@ -92,6 +92,8 @@ const ACTION_LABEL: Record<Action, string> = {
   BUILD: 'Re-pull',
   // MODULE_ACCOUNTS §6: recording money in against a debit invoice.
   RECEIVE: 'Receive payment',
+  // §23: letting go of what a customer still owes.
+  DISCOUNT: 'Give discount',
   // Shown as Bulk email since 2026-10-07; the key stays, so no role loses it.
   PRICE_EMAIL: 'Bulk email',
 };

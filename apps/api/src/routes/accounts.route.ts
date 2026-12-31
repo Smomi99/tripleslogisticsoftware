@@ -19,6 +19,7 @@ import {
   type DebitInvoicePrefillDto,
   debitInvoiceCancelSchema,
   debitInvoiceCostsSaveSchema,
+  debitInvoiceDiscountSchema,
   debitInvoiceDisplayStatus,
   debitInvoiceListQuerySchema,
   debitInvoiceSaveSchema,
@@ -55,6 +56,7 @@ import {
   currencyOf,
   dec,
   describeLines,
+  discountOf,
   type InvoiceRow,
   invoiceDto,
   isoOf,
@@ -71,12 +73,14 @@ import {
   saveCostSide,
   saveSellSide,
   sellEditable,
+  standingAgainst,
   day,
 } from '../lib/debit-invoice';
 import { renderDebitInvoicePdf, shipmentReferences } from '../lib/debit-invoice-pdf';
 import { queueMail } from '../lib/email-queue';
 import { HttpError } from '../lib/http-error';
 import { nextDebitInvoiceNo, seriesYearOf } from '../lib/inquiry-no';
+import { giveDiscount } from '../lib/ledger';
 import { letterheadOf, logoOf } from '../lib/letterhead';
 import { logger } from '../lib/logger';
 import {
@@ -539,7 +543,7 @@ accountsRouter.get('/debit-invoices', requirePermission(`${INVOICE}.VIEW`), asyn
           quotation: {
             select: { id: true, code: true, quotationDate: true, inquiry: { select: { code: true } } },
           },
-          receipts: { where: { deletedAt: null }, select: { amount: true } },
+          receipts: { where: { deletedAt: null }, select: { amount: true, journalEntry: { select: { kind: true } } } },
           costs: {
             where: { deletedAt: null },
             select: { payments: { where: { deletedAt: null }, select: { id: true } } },
@@ -553,6 +557,7 @@ accountsRouter.get('/debit-invoices', requirePermission(`${INVOICE}.VIEW`), asyn
 
   const data: DebitInvoiceListRow[] = rows.map((row) => {
     const payment = paymentOf(row.totalAmount, row.receipts);
+    const discount = discountOf(row.receipts);
     return {
       id: row.id.toString(),
       code: row.code,
@@ -571,7 +576,8 @@ accountsRouter.get('/debit-invoices', requirePermission(`${INVOICE}.VIEW`), asyn
       invoiceDate: day(row.invoiceDate) ?? '',
       totalAmount: money(row.totalAmount),
       currencyCode: row.currencyCode,
-      receivedAmount: money(payment.received),
+      receivedAmount: money(payment.received.minus(discount)),
+      discountAmount: money(discount),
       outstandingAmount: money(payment.outstanding),
       status: row.status,
       displayStatus: debitInvoiceDisplayStatus(row.status, payment.status),
@@ -657,12 +663,12 @@ accountsRouter.patch('/debit-invoices/:id', requirePermission(`${INVOICE}.EDIT`)
       throw new HttpError(409, 'INVOICE_CANCELLED', `${row.code} was cancelled and cannot be changed.`);
     }
     if (!sellEditable(row, row.receipts.length)) {
+      const { what, vouchers } = standingAgainst(row);
       throw new HttpError(
         409,
         'SELL_SIDE_LOCKED',
-        `Money has been received against ${row.code}, so what the customer was billed can no ` +
-          'longer change. The cost side can still be updated; to correct the bill, cancel the ' +
-          'Income voucher that received it first.',
+        `${what}, so what the customer was billed can no longer change. The cost side can ` +
+          `still be updated; to correct the bill, cancel the ${vouchers} first.`,
       );
     }
 
@@ -891,11 +897,11 @@ accountsRouter.post('/debit-invoices/:id/cancel', requirePermission(`${INVOICE}.
       throw new HttpError(409, 'INVOICE_CANCELLED', `${row.code} was already cancelled.`);
     }
     if (row.receipts.length > 0) {
+      const { what, vouchers } = standingAgainst(row);
       throw new HttpError(
         409,
         'MONEY_RECEIVED',
-        `Money has been received against ${row.code}, so it cannot be cancelled while that ` +
-          'receipt stands. Cancel the Income voucher that received it first.',
+        `${what}, so it cannot be cancelled while that stands. Cancel the ${vouchers} first.`,
       );
     }
     if (!cancellable(row, row.receipts.length, paymentCountOf(row))) {
@@ -930,6 +936,25 @@ accountsRouter.post('/debit-invoices/:id/cancel', requirePermission(`${INVOICE}.
  * is gone, so there is one way for a customer to have paid, and it moves the
  * bank balance (§14.6).
  */
+
+/**
+ * `Give discount` (owner, 2026-12-31; §23): what is still due, or part of it,
+ * let go. Its own grant, apart from RECEIVE: whoever banks the payments does
+ * not thereby get to write off the rest of one.
+ */
+accountsRouter.post('/debit-invoices/:id/discount', requirePermission(`${INVOICE}.DISCOUNT`), async (req, res) => {
+  const auth = req.auth!;
+  const id = parseId(req.params.id, 'debit invoice');
+  const input = debitInvoiceDiscountSchema.parse(req.body);
+
+  const data = await withTenant(auth.tenantId, async (db) => {
+    await giveDiscount(db, { tenantId: auth.tenantId, userId: auth.userId, invoiceId: id, input });
+    return dtoFor(db, auth, id);
+  });
+
+  const payload: ApiSuccess<DebitInvoiceDto> = { success: true, data };
+  res.status(201).json(payload);
+});
 
 // ------------------------------------------ the supplier's invoice file
 

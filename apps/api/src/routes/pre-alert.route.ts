@@ -10,6 +10,7 @@ import {
   type PreAlertDocumentDto,
   type PreAlertDocumentKind,
   preAlertDocumentUploadSchema,
+  type PreAlertEmailState,
   preAlertListQuerySchema,
   type PreAlertRow,
   preAlertSendSchema,
@@ -17,12 +18,13 @@ import {
   type ShipmentType,
 } from '@ff/shared';
 
+import { MAIL_CONFIG } from '../config/env';
 import { Prisma } from '../generated/prisma/client';
 import { liveBlDraftRow } from '../lib/bl-draft-view';
-import { queueMail } from '../lib/email-queue';
+import { mailCarriesFile, queueMail } from '../lib/email-queue';
 import { HttpError } from '../lib/http-error';
 import { logger } from '../lib/logger';
-import { day, milestonePicks, milestoneRows } from '../lib/milestone';
+import { day, type MilestonePick, milestonePicks, milestoneRows } from '../lib/milestone';
 import { parseId } from '../lib/request';
 import { contentTypeOf, displayNameFromKey, openFile, putFile, removeFile } from '../lib/storage';
 import { type TenantDb, withTenant } from '../lib/tenant-client';
@@ -54,10 +56,32 @@ preAlertRouter.use(authenticate);
 
 const FEATURE = 'CUSTOMER_SERVICE.PRE_ALERT';
 
+const orDash = (value: string | null | undefined): string => ((value ?? '').trim() === '' ? '—' : value!);
+
 const SENT = Prisma.sql`EXISTS (
   SELECT 1 FROM pre_alert p
    WHERE p.tenant_id = s.tenant_id AND p.shipment_id = s.id AND p.deleted_at IS NULL
 )`;
+
+/**
+ * What became of each send's email, read from the outbox: it retries for
+ * hours, so a letter can go, or fail, long after the send that recorded it.
+ */
+async function emailStates(
+  db: TenantDb,
+  sends: { emailLogId: bigint | null }[],
+): Promise<(send: { emailLogId: bigint | null }) => PreAlertEmailState> {
+  const logs = await db.emailLog.findMany({
+    where: { id: { in: sends.flatMap((s) => (s.emailLogId === null ? [] : [s.emailLogId])) } },
+    select: { id: true, status: true },
+  });
+  const statusOf = new Map(logs.map((m) => [m.id, m.status]));
+  return (send) => {
+    if (send.emailLogId === null) return 'FAILED';
+    const status = statusOf.get(send.emailLogId);
+    return status === 'SENT' || status === 'FAILED' ? status : 'WAITING';
+  };
+}
 
 function viewConditions(view: PreAlertView): Prisma.Sql[] {
   if (view === 'AWAITING') return [Prisma.sql`NOT ${SENT}`];
@@ -89,15 +113,16 @@ preAlertRouter.get('/pre-alerts', requirePermission(`${FEATURE}.VIEW`), async (r
       db.preAlert.findMany({
         where: { shipmentId: { in: found.picks.map((p) => p.shipmentId) }, deletedAt: null },
         orderBy: { sentAt: 'desc' },
-        select: { shipmentId: true, sentAt: true, agent: { select: { name: true } } },
+        select: { shipmentId: true, sentAt: true, emailLogId: true, agent: { select: { name: true } } },
       }),
     ]);
+    const emailOf = await emailStates(db, sends);
     const withSends: PreAlertRow[] = base.map((row) => {
       const mine = sends.filter((s) => s.shipmentId.toString() === row.shipmentId);
       const last = mine[0];
       return {
         ...row,
-        lastSent: last === undefined ? null : { sentAt: last.sentAt.toISOString(), agentName: last.agent.name },
+        lastSent: last === undefined ? null : { sentAt: last.sentAt.toISOString(), agentName: last.agent.name, email: emailOf(last) },
         sentCount: mine.length,
       };
     });
@@ -113,7 +138,7 @@ async function assertOutbound(
   db: TenantDb,
   tenantId: bigint,
   shipmentId: bigint,
-): Promise<{ code: string; shipmentType: ShipmentType; podId: bigint; adviseId: bigint | null; plannedOn: Date | null }> {
+): Promise<{ code: string; shipmentType: ShipmentType; podId: bigint; pick: MilestonePick }> {
   const booking = await db.shipment.findFirst({
     where: { id: shipmentId, deletedAt: null },
     select: { code: true, shipmentType: true, podId: true, quotation: { select: { movementType: true } } },
@@ -137,7 +162,7 @@ async function assertOutbound(
   if (pick === undefined) {
     throw new HttpError(409, 'NO_SCHEDULE', `${booking.code} is cancelled, or has no approved schedule or advise yet.`);
   }
-  return { code: booking.code, shipmentType: booking.shipmentType, podId: booking.podId, adviseId: pick.adviseId, plannedOn: pick.plannedOn };
+  return { code: booking.code, shipmentType: booking.shipmentType, podId: booking.podId, pick };
 }
 
 /** The Copy Doc paper each of Pre-Alert's bills is, on sea and on air. */
@@ -256,6 +281,8 @@ async function detailOf(db: TenantDb, tenantId: bigint, shipmentId: bigint): Pro
     }),
   ]);
 
+  const emailOf = await emailStates(db, sends);
+
   const options: PreAlertAgentOption[] = agents
     .map((a) => ({
       id: a.id.toString(),
@@ -280,8 +307,9 @@ async function detailOf(db: TenantDb, tenantId: bigint, shipmentId: bigint): Pro
       agentName: s.agent.name,
       to: s.toAddresses,
       documents: s.documents,
-      emailed: s.emailLogId !== null,
+      email: emailOf(s),
     })),
+    mailReady: MAIL_CONFIG !== null,
   };
 }
 
@@ -324,11 +352,15 @@ preAlertRouter.post(
       } else {
         await db.preAlertDocument.update({ where: { id: existing.id }, data: { fileKey: stored.key, updatedBy: auth.userId } });
       }
-      return { data: await detailOf(db, auth.tenantId, shipmentId), replaced: existing?.fileKey ?? null };
+      const old = existing?.fileKey ?? null;
+      return {
+        data: await detailOf(db, auth.tenantId, shipmentId),
+        // A pre-alert already sent carries the old file by its key: it stays.
+        replaced: old === null || (await mailCarriesFile(db, old)) ? null : old,
+      };
     });
 
-    // Removed once the row points at the new file. A sent pre-alert's copy
-    // already lives in the outbox record's attachment list as its own key.
+    // Removed once the row points at the new file.
     if (replaced !== null) await removeFile(auth.tenantId, replaced).catch(() => undefined);
 
     const payload: ApiSuccess<PreAlertDetailDto> = { success: true, data };
@@ -429,15 +461,31 @@ preAlertRouter.post('/pre-alerts/:shipmentId/send', requirePermission(`${FEATURE
       select: { id: true },
     });
 
-    const [row] = await milestoneRows(db, 'DEPARTED', [
-      { shipmentId, adviseId: booking.adviseId, scheduleId: null, plannedOn: booking.plannedOn, confirmedOn: null },
-    ]);
+    const [row] = await milestoneRows(db, 'DEPARTED', [booking.pick]);
+    // The ETA as the Arrival screen reads it: the advise's, or before there is
+    // one the approved schedule's last leg, in the workspace's own calendar.
+    const { picks: arrivals } = await milestonePicks(
+      db,
+      auth.tenantId,
+      { kind: 'ARRIVED', view: 'ALL', movementType: 'OUTBOUND', requireDeparture: false, shipmentId },
+      { by: 'date', order: 'asc' },
+      { page: 1, limit: 1 },
+    );
     const extra = await db.shipment.findFirst({ where: { id: shipmentId }, select: { importerName: true } });
     const advise =
-      booking.adviseId === null
+      booking.pick.adviseId === null
         ? null
-        : await db.shipmentAdvise.findFirst({ where: { id: booking.adviseId }, select: { houseBlNo: true, mblNo: true, eta: true } });
-    return { id: sent.id, agent, attachments, row, importerName: extra?.importerName ?? null, advise, booking };
+        : await db.shipmentAdvise.findFirst({ where: { id: booking.pick.adviseId }, select: { houseBlNo: true, mblNo: true } });
+    return {
+      id: sent.id,
+      agent,
+      attachments,
+      row,
+      importerName: extra?.importerName ?? null,
+      advise,
+      booking,
+      eta: arrivals[0]?.plannedOn ?? null,
+    };
   });
 
   const { row } = prepared;
@@ -455,15 +503,16 @@ preAlertRouter.post('/pre-alerts/:shipmentId/send', requirePermission(`${FEATURE
         agentName: prepared.agent.name,
         bookingNo: prepared.booking.code,
         shipperName: row?.exporterName ?? row?.customerName ?? '',
-        consigneeName: prepared.importerName ?? '',
+        // A dash for what is not known yet, as on the shipment advise's letter.
+        consigneeName: orDash(prepared.importerName),
         polName: row?.polName ?? '',
         podName: row?.podName ?? '',
         modeWord: prepared.booking.shipmentType === 'AIR' ? 'Flight' : 'Vessel',
-        legLabel: row?.legLabel ?? '',
-        etd: day(prepared.booking.plannedOn) ?? '',
-        eta: day(prepared.advise?.eta ?? null) ?? '',
-        houseBlNo: prepared.advise?.houseBlNo ?? '',
-        mblNo: prepared.advise?.mblNo ?? '',
+        legLabel: orDash(row?.legLabel),
+        etd: orDash(day(prepared.booking.pick.plannedOn)),
+        eta: orDash(day(prepared.eta)),
+        houseBlNo: orDash(prepared.advise?.houseBlNo),
+        mblNo: orDash(prepared.advise?.mblNo),
         containers,
         documents: prepared.attachments.map((a) => a.filename).join(', '),
       },

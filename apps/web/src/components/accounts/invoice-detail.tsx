@@ -5,6 +5,7 @@ import {
   DEBIT_INVOICE_DISPLAY_STATUS_LABEL,
   type DebitInvoiceDto,
   type DebitInvoiceLineDto,
+  type DebitInvoiceReceiptDto,
   SUPPLIER_PARTY_LABEL,
   SUPPLIER_PAYMENT_STATUS_LABEL,
 } from '@ff/shared';
@@ -247,8 +248,26 @@ function FreightCertificateLink({ invoice }: { invoice: DebitInvoiceDto }) {
   );
 }
 
-function DebitInvoiceBody({ invoice }: { invoice: DebitInvoiceDto }) {
+/** The voucher behind a receipt (Income) or a discount (Journal), linked for whoever may open it. */
+export function ReceiptVoucher({ receipt }: { receipt: DebitInvoiceReceiptDto }) {
   const { can } = useSession();
+  if (receipt.journalEntryId === null) return null;
+  const href = `/accounts/${receipt.isDiscount ? 'journal' : 'income'}/${receipt.journalEntryId}` as Route;
+  return (
+    <>
+      {' · '}
+      {can(receipt.isDiscount ? 'ACCOUNTS.JOURNAL.VIEW' : 'ACCOUNTS.INCOME.VIEW') ? (
+        <Link href={href} className="text-harbour hover:underline">
+          {receipt.journalEntryCode}
+        </Link>
+      ) : (
+        receipt.journalEntryCode
+      )}
+    </>
+  );
+}
+
+function DebitInvoiceBody({ invoice }: { invoice: DebitInvoiceDto }) {
   const booking = invoice.booking;
   const isAir = booking?.shipmentType === 'AIR';
   const baseCode = invoice.baseCurrencyCode;
@@ -380,6 +399,11 @@ function DebitInvoiceBody({ invoice }: { invoice: DebitInvoiceDto }) {
             <Fact label="Received">
               <Mono>{money(invoice.currencyCode, invoice.receivedAmount)}</Mono>
             </Fact>
+            {Number(invoice.discountAmount) > 0 && (
+              <Fact label="Discount">
+                <Mono>{money(invoice.currencyCode, invoice.discountAmount)}</Mono>
+              </Fact>
+            )}
             <Fact label="Outstanding">
               <Mono>{money(invoice.currencyCode, invoice.outstandingAmount)}</Mono>
             </Fact>
@@ -388,23 +412,13 @@ function DebitInvoiceBody({ invoice }: { invoice: DebitInvoiceDto }) {
       </dl>
 
       {invoice.receipts.length > 0 && (
-        <Section title="Received">
+        <Section title={Number(invoice.discountAmount) > 0 ? 'Received and discount' : 'Received'}>
           <ul className="flex flex-col gap-1">
             {invoice.receipts.map((r) => (
               <li key={r.id} className="font-mono text-cell tabular-nums text-hull">
                 {r.paymentDate} · {money(invoice.currencyCode, r.amount)}
-                {r.journalEntryId !== null && (
-                  <>
-                    {' · '}
-                    {can('ACCOUNTS.INCOME.VIEW') ? (
-                      <Link href={`/accounts/income/${r.journalEntryId}` as Route} className="text-harbour hover:underline">
-                        {r.journalEntryCode}
-                      </Link>
-                    ) : (
-                      r.journalEntryCode
-                    )}
-                  </>
-                )}
+                {r.isDiscount && ' · Discount'}
+                <ReceiptVoucher receipt={r} />
                 {r.bankChargeBase !== null && ` · Bank charge ${money(baseCode, r.bankChargeBase)}`}
               </li>
             ))}

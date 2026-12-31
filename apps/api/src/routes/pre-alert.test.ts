@@ -29,7 +29,9 @@ const { createApp } = await import('../app');
 const { env } = await import('../config/env');
 const { PrismaClient } = await import('../generated/prisma/client');
 const { signAccessToken } = await import('../lib/jwt');
-const { putFile } = await import('../lib/storage');
+const { openFile, putFile } = await import('../lib/storage');
+const { queueMail: queueMailForReal } =
+  await vi.importActual<typeof import('../lib/email-queue')>('../lib/email-queue');
 
 const owner = new PrismaClient({ adapter: new PrismaPg({ connectionString: env.DATABASE_URL }) });
 const app = createApp();
@@ -58,8 +60,10 @@ let B: World;
 async function cleanup(): Promise<void> {
   const scope = `(SELECT id FROM tenant WHERE slug IN ('${SLUG_A}', '${SLUG_B}'))`;
   for (const table of [
+    'email_log',
     'pre_alert',
     'pre_alert_document',
+    'copy_document',
     'debit_invoice',
     'shipment_advise_booking',
     'shipment_advise',
@@ -287,7 +291,7 @@ describe('Pre-Alert', () => {
       documents: ['DEBIT_NOTE', 'MBL'],
     });
     expect(res.status).toBe(201);
-    expect(res.body.data.sends[0]).toMatchObject({ agentName: 'Zeta Hamburg PA', documents: ['MBL', 'DEBIT_NOTE'], emailed: true });
+    expect(res.body.data.sends[0]).toMatchObject({ agentName: 'Zeta Hamburg PA', documents: ['MBL', 'DEBIT_NOTE'], email: 'WAITING' });
 
     expect(queueMailSpy).toHaveBeenCalledTimes(1);
     const mail = queueMailSpy.mock.calls[0]![0];
@@ -300,6 +304,91 @@ describe('Pre-Alert', () => {
     expect(codes((await api(A.viewerToken, A.slug).get('?shipmentType=SEA')).body)).toEqual([]);
     const sent = await api(A.viewerToken, A.slug).get('?shipmentType=SEA&view=SENT');
     expect(sent.body.data[0].lastSent.agentName).toBe('Zeta Hamburg PA');
+  });
+
+  it('names the flight and the ETA before there is an advise, in the workspace’s own day', async () => {
+    // 18:30 UTC is already the next day in Dhaka.
+    const { scheduleId } = await owner.shipmentScheduleLeg.findFirstOrThrow({
+      where: { tenantId: A.tenantId, schedule: { shipmentId: A.air.id } },
+      select: { scheduleId: true },
+    });
+    await owner.shipmentScheduleLeg.updateMany({
+      where: { scheduleId },
+      data: { eta: new Date(`${dayFromNow(20)}T18:30:00.000Z`) },
+    });
+    expect((await api(A.senderToken, A.slug).upload(A.air.id, 'MAWB')).status).toBe(201);
+    const res = await api(A.senderToken, A.slug).post(`/${A.air.id}/send`, {
+      agentId: A.coveringAgent.toString(),
+      to: ['imports@zeta-pa.test'],
+      documents: ['MAWB'],
+    });
+    expect(res.status).toBe(201);
+    const { variables } = queueMailSpy.mock.calls[0]![0];
+    expect(variables.legLabel).toBe('EK 585');
+    expect(variables.etd).toBe(dayFromNow(-3));
+    expect(variables.eta).toBe(dayFromNow(21));
+    // No advise, so no bill numbers yet: said, not left as an empty label.
+    expect(variables.houseBlNo).toBe('—');
+    expect(variables.mblNo).toBe('—');
+  });
+
+  it('says so when the letter could not be queued', async () => {
+    queueMailSpy.mockRejectedValueOnce(new Error('outbox unavailable'));
+    const res = await api(A.senderToken, A.slug).post(`/${A.sea.id}/send`, {
+      agentId: A.coveringAgent.toString(),
+      to: ['imports@zeta-pa.test'],
+      documents: ['DEBIT_NOTE'],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.sends[0].email).toBe('FAILED');
+    // The test run has no mail account, and the screen is told so.
+    expect(res.body.data.mailReady).toBe(false);
+  });
+
+  it('shows what became of the email: waiting, sent, or failed on every try', async () => {
+    queueMailSpy.mockImplementationOnce(queueMailForReal as never);
+    await api(A.senderToken, A.slug).post(`/${A.sea.id}/send`, {
+      agentId: A.coveringAgent.toString(),
+      to: ['imports@zeta-pa.test'],
+      documents: ['DEBIT_NOTE'],
+    });
+    const before = await api(A.viewerToken, A.slug).get(`/${A.sea.id}`);
+    expect(before.body.data.sends[0].email).toBe('WAITING');
+    for (const status of ['SENT', 'FAILED'] as const) {
+      await owner.emailLog.updateMany({
+        where: { tenantId: A.tenantId, templateKey: 'PRE_ALERT_SENT' },
+        data: { status, sentAt: status === 'SENT' ? new Date() : null },
+      });
+      const after = await api(A.viewerToken, A.slug).get(`/${A.sea.id}`);
+      expect(after.body.data.sends[0].email).toBe(status);
+    }
+    const list = await api(A.viewerToken, A.slug).get('?shipmentType=SEA&view=SENT');
+    expect(list.body.data[0].lastSent.email).toBe('FAILED');
+  });
+
+  it('keeps a replaced file while an email carries it, and removes one no email does', async () => {
+    const keyOf = async () =>
+      (
+        await owner.preAlertDocument.findFirstOrThrow({
+          where: { tenantId: A.tenantId, shipmentId: A.sea.id, kind: 'BOOKING_CONFIRMATION', deletedAt: null },
+          select: { fileKey: true },
+        })
+      ).fileKey;
+    await api(A.senderToken, A.slug).upload(A.sea.id, 'BOOKING_CONFIRMATION');
+    const unsent = await keyOf();
+    await api(A.senderToken, A.slug).upload(A.sea.id, 'BOOKING_CONFIRMATION');
+    await expect(openFile(A.tenantId, unsent)).rejects.toThrow('File not found.');
+
+    queueMailSpy.mockImplementationOnce(queueMailForReal as never);
+    const sent = await keyOf();
+    await api(A.senderToken, A.slug).post(`/${A.sea.id}/send`, {
+      agentId: A.coveringAgent.toString(),
+      to: ['imports@zeta-pa.test'],
+      documents: ['BOOKING_CONFIRMATION'],
+    });
+    await api(A.senderToken, A.slug).upload(A.sea.id, 'BOOKING_CONFIRMATION');
+    expect(await keyOf()).not.toBe(sent);
+    await expect(openFile(A.tenantId, sent)).resolves.toMatchObject({ sizeBytes: 22 });
   });
 
   it('lets a viewer look but not send', async () => {

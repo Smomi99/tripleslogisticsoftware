@@ -242,6 +242,22 @@ export async function queueMail(input: QueueMailInput): Promise<QueueMailResult>
   return { queued: true, id: row.id };
 }
 
+/**
+ * Whether any email, sent or still waiting, carries this stored file.
+ *
+ * The outbox holds a file by its key and reads it when it delivers, which may
+ * be minutes later or on a retry the next day. A screen that replaces an
+ * upload asks this before deleting the old one: without the file the letter
+ * goes out with the document missing.
+ */
+export async function mailCarriesFile(db: TenantDb, storageKey: string): Promise<boolean> {
+  const row = await db.emailLog.findFirst({
+    where: { attachments: { array_contains: [{ storageKey }] } },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 interface ClaimedRow {
   id: bigint;
   tenant_id: bigint;

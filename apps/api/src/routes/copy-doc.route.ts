@@ -17,6 +17,7 @@ import {
 
 import { LIVE_MEMBERSHIP } from '../lib/advise-group';
 import { liveBlDraftRow } from '../lib/bl-draft-view';
+import { mailCarriesFile } from '../lib/email-queue';
 import { HttpError } from '../lib/http-error';
 import { milestonePicks, milestoneRows } from '../lib/milestone';
 import { parseId } from '../lib/request';
@@ -351,7 +352,12 @@ copyDocRouter.post(
       } else {
         await db.copyDocument.update({ where: { id: existing.id }, data: { fileKey: stored.key, updatedBy: auth.userId } });
       }
-      return { data: await detailOf(db, auth.tenantId, shipmentId), replaced: existing?.fileKey ?? null };
+      const old = existing?.fileKey ?? null;
+      return {
+        data: await detailOf(db, auth.tenantId, shipmentId),
+        // A Pre-Alert already sent may carry this bill by its key: it stays.
+        replaced: old === null || (await mailCarriesFile(db, old)) ? null : old,
+      };
     });
 
     // Removed once the row points at the new file, so the record never names a deleted one.

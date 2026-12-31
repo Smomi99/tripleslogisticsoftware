@@ -13,6 +13,7 @@ import {
   type InvoiceCostData,
   type InvoiceLineData,
   isoCurrency,
+  type JournalEntryKind,
   type PaymentStatus,
   type ShipmentStatus,
   SUPPLIER_PARTY_LABEL,
@@ -261,6 +262,7 @@ export const INVOICE_SELECT = {
         select: {
           id: true,
           code: true,
+          kind: true,
           // What the bank kept of it (§14.15): the voucher's Bank Service Charge line.
           lines: {
             where: { deletedAt: null, ledgerAccount: { systemKey: BANK_CHARGE_ACCOUNT_KEY } },
@@ -337,6 +339,42 @@ export interface Money3 {
 function bankChargeOf(lines: { debit: Prisma.Decimal; credit: Prisma.Decimal }[]): string | null {
   const charge = lines.reduce((sum, l) => sum.plus(l.debit).minus(l.credit), ZERO);
   return charge.isZero() ? null : money(charge);
+}
+
+/**
+ * §23: a discount given closes the due as a receipt does, but no money came in.
+ * Its voucher is a Journal, and no other journal ever settles an invoice.
+ */
+export function isDiscount(receipt: { journalEntry: { kind: JournalEntryKind } | null }): boolean {
+  return receipt.journalEntry?.kind === 'JOURNAL';
+}
+
+/** How much of what closed an invoice was let go rather than received (§23). */
+export function discountOf(
+  receipts: { amount: Prisma.Decimal; journalEntry: { kind: JournalEntryKind } | null }[],
+): Prisma.Decimal {
+  return receipts.filter(isDiscount).reduce((sum, r) => sum.plus(r.amount), ZERO);
+}
+
+/** What stands against an invoice, and the vouchers that would take it back — for the refusals of §3.7. */
+export function standingAgainst(row: Pick<InvoiceRow, 'code' | 'receipts'>): { what: string; vouchers: string } {
+  const discounts = row.receipts.filter(isDiscount).length;
+  if (discounts === 0) {
+    return {
+      what: `Money has been received against ${row.code}`,
+      vouchers: 'Income voucher that received it',
+    };
+  }
+  if (discounts === row.receipts.length) {
+    return {
+      what: `A discount has been given on ${row.code}`,
+      vouchers: 'Journal voucher that recorded it',
+    };
+  }
+  return {
+    what: `Money has been received and a discount given on ${row.code}`,
+    vouchers: 'Income and Journal vouchers that recorded them',
+  };
 }
 
 /** §5 rule 4, derived — never stored, so it can never disagree with receipts. */
@@ -419,6 +457,7 @@ export function invoiceDto(
 ): DebitInvoiceDto {
   const rate = row.conversionRate;
   const payment = paymentOf(row.totalAmount, row.receipts);
+  const discount = discountOf(row.receipts);
 
   const costs: DebitInvoiceCostDto[] | null = ctx.canViewBuyPrice
     ? row.costs.map((cost) => {
@@ -471,7 +510,8 @@ export function invoiceDto(
     lines: row.lines.map((l) => lineDto(l, rate)),
     totalAmount: money(row.totalAmount),
     totalAmountBase: money(row.totalAmountBase),
-    receivedAmount: money(payment.received),
+    receivedAmount: money(payment.received.minus(discount)),
+    discountAmount: money(discount),
     outstandingAmount: money(payment.outstanding),
     costs,
     costTotalBase: ctx.canViewBuyPrice ? money(row.costTotalBase) : null,
@@ -487,6 +527,7 @@ export function invoiceDto(
       recordedAt: r.createdAt.toISOString(),
       journalEntryId: r.journalEntry?.id.toString() ?? null,
       journalEntryCode: r.journalEntry?.code ?? null,
+      isDiscount: isDiscount(r),
       bankChargeBase: bankChargeOf(r.journalEntry?.lines ?? []),
     })),
     freightCertificate:

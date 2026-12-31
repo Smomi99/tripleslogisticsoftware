@@ -43,6 +43,8 @@ interface World {
   /** The statement, and buy prices: job costs listed one by one in a breakdown. */
   costToken: string;
   bareToken: string;
+  /** May give a discount on a debit invoice, and nothing else. */
+  discountToken: string;
 }
 let A: World;
 let B: World;
@@ -100,7 +102,8 @@ async function makeWorld(name: string, slug: string, tag: string, withBooks: boo
     'ACCOUNTS.DEBIT_INVOICE.VIEW_BUY_PRICE',
   ]);
   const bare = await user(`USR-B${tag}`, []);
-  const world = { slug, viewerToken: viewer.token, costToken: costViewer.token, bareToken: bare.token };
+  const discounter = await user(`USR-D${tag}`, ['ACCOUNTS.DEBIT_INVOICE.DISCOUNT']);
+  const world = { slug, viewerToken: viewer.token, costToken: costViewer.token, bareToken: bare.token, discountToken: discounter.token };
   if (!withBooks) return world;
 
   const sector = await owner.industrySector.create({ data: { tenantId, code: `ISC-${tag}`, name: `Garments ${tag}` }, select: { id: true } });
@@ -211,7 +214,8 @@ async function makeWorld(name: string, slug: string, tag: string, withBooks: boo
     // Drafted, given its lines, then posted: the balance check runs on posting.
     const entry = await owner.journalEntry.create({
       data: {
-        tenantId, code: `JV-2026-4${tag}0${v}`, seriesYear: 2026, kind: args.kind, entryDate: at(args.date), status: 'DRAFT',
+        tenantId, // Not JV-: the real numbering counts on from what follows the year.
+        code: `VCH-2026-4${tag}0${v}`, seriesYear: 2026, kind: args.kind, entryDate: at(args.date), status: 'DRAFT',
         totalAmount: String(args.amount),
       },
       select: { id: true },
@@ -505,17 +509,17 @@ describe('Income Statement breakdown', () => {
   it('lists vouchers by the account they were posted to, and leaves drafts out', async () => {
     const admin = await open(A.viewerToken, 'line=OPEX_OTHER_ADMIN');
     expect(admin.entries).toEqual([
-      expect.objectContaining({ source: 'VOUCHER', documentCode: 'JV-2026-4IA03', voucherKind: 'EXPENSE', reference: 'Courier', amount: '50.00' }),
+      expect.objectContaining({ source: 'VOUCHER', documentCode: 'VCH-2026-4IA03', voucherKind: 'EXPENSE', reference: 'Courier', amount: '50.00' }),
     ]);
     expect(admin.groups).toEqual([{ label: 'Courier', count: 1, amount: '50.00' }]);
     // The draft 9,999 is not there.
     const rent = await open(A.viewerToken, 'line=OPEX_RENT');
     expect(rent.entries.map((e) => e.amount)).toEqual(['2000.00']);
     const discounts = await open(A.viewerToken, 'line=DISCOUNTS');
-    expect(discounts.entries.map((e) => [e.documentCode, e.amount])).toEqual([['JV-2026-4IA04', '100.00']]);
+    expect(discounts.entries.map((e) => [e.documentCode, e.amount])).toEqual([['VCH-2026-4IA04', '100.00']]);
     // The FCL receipt's own lines are the invoice's, but what the bank kept of it is listed.
     const bankCharges = await open(A.viewerToken, 'line=OPEX_BANK');
-    expect(bankCharges.entries.map((e) => [e.documentCode, e.amount])).toEqual([['JV-2026-4IA08', '50.00']]);
+    expect(bankCharges.entries.map((e) => [e.documentCode, e.amount])).toEqual([['VCH-2026-4IA08', '50.00']]);
   });
 
   it("shows each settlement's exchange difference against what it settled", async () => {
@@ -523,24 +527,24 @@ describe('Income Statement breakdown', () => {
     expect(gain.entries).toEqual([
       expect.objectContaining({
         source: 'EXCHANGE',
-        documentCode: 'JV-2026-4IA08',
+        documentCode: 'VCH-2026-4IA08',
         voucherKind: 'INCOME',
         details: 'Against DN-2026-4IA01',
         amount: '500.00',
       }),
     ]);
     const loss = await open(A.viewerToken, 'line=FX_LOSS');
-    expect(loss.entries.map((e) => [e.documentCode, e.details, e.amount])).toEqual([['JV-2026-4IA09', 'Against DN-2026-4IA01', '100.00']]);
+    expect(loss.entries.map((e) => [e.documentCode, e.details, e.amount])).toEqual([['VCH-2026-4IA09', 'Against DN-2026-4IA01', '100.00']]);
   });
 
   it('breaks down the month before as well', async () => {
     const interest = await open(A.viewerToken, 'line=NONOP_INTEREST&column=PREVIOUS_MONTH');
-    expect(interest.entries.map((e) => [e.documentCode, e.date, e.amount])).toEqual([['JV-2026-4IA06', '2026-09-05', '200.00']]);
+    expect(interest.entries.map((e) => [e.documentCode, e.date, e.amount])).toEqual([['VCH-2026-4IA06', '2026-09-05', '200.00']]);
   });
 
   it('on a cash basis, lists the vouchers that received the money', async () => {
     const fcl = await open(A.viewerToken, 'basis=CASH&line=REV_FCL');
-    expect(fcl.entries).toEqual([expect.objectContaining({ source: 'VOUCHER', documentCode: 'JV-2026-4IA08', amount: '10500.00' })]);
+    expect(fcl.entries).toEqual([expect.objectContaining({ source: 'VOUCHER', documentCode: 'VCH-2026-4IA08', amount: '10500.00' })]);
     const gain = await open(A.viewerToken, 'basis=CASH&line=FX_GAIN');
     expect(gain.entries).toEqual([]);
   });
@@ -724,18 +728,18 @@ describe('Balance Sheet breakdown', () => {
     const cash = await open(A.viewerToken, 'line=CASH');
     expect(cash.period).toEqual({ from: null, to: '2026-10-31' });
     expect(cash.entries.map((e) => [e.date, e.documentCode, e.reference, e.amount])).toEqual([
-      ['2026-09-05', 'JV-2026-4IA06', 'Cash › Cash on Hand', '200.00'],
-      ['2026-10-12', 'JV-2026-4IA01', 'Cash › Cash on Hand', '-2000.00'],
-      ['2026-10-21', 'JV-2026-4IA03', 'Cash › Cash on Hand', '-50.00'],
-      ['2026-10-22', 'JV-2026-4IA04', 'Cash › Cash on Hand', '-100.00'],
-      ['2026-10-25', 'JV-2026-4IA08', 'Cash › Cash on Hand', '10450.00'],
-      ['2026-10-26', 'JV-2026-4IA09', 'Cash › Cash on Hand', '-6100.00'],
-      ['2026-10-30', 'JV-2026-4IA05', 'Cash › Cash on Hand', '-400.00'],
+      ['2026-09-05', 'VCH-2026-4IA06', 'Cash › Cash on Hand', '200.00'],
+      ['2026-10-12', 'VCH-2026-4IA01', 'Cash › Cash on Hand', '-2000.00'],
+      ['2026-10-21', 'VCH-2026-4IA03', 'Cash › Cash on Hand', '-50.00'],
+      ['2026-10-22', 'VCH-2026-4IA04', 'Cash › Cash on Hand', '-100.00'],
+      ['2026-10-25', 'VCH-2026-4IA08', 'Cash › Cash on Hand', '10450.00'],
+      ['2026-10-26', 'VCH-2026-4IA09', 'Cash › Cash on Hand', '-6100.00'],
+      ['2026-10-30', 'VCH-2026-4IA05', 'Cash › Cash on Hand', '-400.00'],
     ]);
     expect(cash.entries[0]).toMatchObject({ source: 'VOUCHER', voucherKind: 'INCOME' });
     // The draft rent 9,999 is not in the books.
     const building = await open(A.viewerToken, 'line=LONG_TERM_ASSETS');
-    expect(building.entries.map((e) => [e.documentCode, e.amount])).toEqual([['JV-2026-4IA02', '-300.00']]);
+    expect(building.entries.map((e) => [e.documentCode, e.amount])).toEqual([['VCH-2026-4IA02', '-300.00']]);
   });
 
   it('lists receivables as the invoices still owed on, to the day', async () => {
@@ -866,24 +870,24 @@ describe('Cash Flow Statement breakdown', () => {
     const customers = await open('line=OP_CUSTOMERS');
     expect(customers.period).toEqual({ from: '2026-10-01', to: '2026-10-31' });
     expect(customers.entries.map((e) => [e.documentCode, e.reference, e.amount])).toEqual([
-      ['JV-2026-4IA04', 'Discount', '-100.00'],
-      ['JV-2026-4IA08', 'Income on Service › Sea Freight-FCL', '10500.00'],
+      ['VCH-2026-4IA04', 'Discount', '-100.00'],
+      ['VCH-2026-4IA08', 'Income on Service › Sea Freight-FCL', '10500.00'],
     ]);
     // The 50 the bank kept of the receipt is an operating expense; depreciation moved no cash.
     const expenses = await open('line=OP_EXPENSES');
     expect(expenses.entries.map((e) => [e.documentCode, e.amount])).toEqual([
-      ['JV-2026-4IA01', '-2000.00'],
-      ['JV-2026-4IA03', '-50.00'],
-      ['JV-2026-4IA08', '-50.00'],
+      ['VCH-2026-4IA01', '-2000.00'],
+      ['VCH-2026-4IA03', '-50.00'],
+      ['VCH-2026-4IA08', '-50.00'],
     ]);
     const interest = await open('line=INV_INTEREST&column=YTD');
-    expect(interest.entries.map((e) => [e.date, e.documentCode, e.amount])).toEqual([['2026-09-05', 'JV-2026-4IA06', '200.00']]);
+    expect(interest.entries.map((e) => [e.date, e.documentCode, e.amount])).toEqual([['2026-09-05', 'VCH-2026-4IA06', '200.00']]);
   });
 
   it('lists the cash at either end of the period by its vouchers, to the day', async () => {
     const opening = await open('line=OPENING_CASH');
     expect(opening.period).toEqual({ from: null, to: '2026-09-30' });
-    expect(opening.entries.map((e) => [e.documentCode, e.amount])).toEqual([['JV-2026-4IA06', '200.00']]);
+    expect(opening.entries.map((e) => [e.documentCode, e.amount])).toEqual([['VCH-2026-4IA06', '200.00']]);
     const closing = await open('line=CLOSING_CASH');
     expect(closing.total).toBe('2000.00');
     expect(closing.groups).toEqual([{ label: 'Cash › Cash on Hand', count: 7, amount: '2000.00' }]);
@@ -898,6 +902,85 @@ describe('Cash Flow Statement breakdown', () => {
       const res = await breakdown(B.viewerToken, B.slug, `line=${line}&column=YTD`);
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({ total: '0.00', entries: [] });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Give discount (MODULE_ACCOUNTS §23). Last, because it changes the figures
+// above: 250 let go of the Air invoice's 4,000 on 28-Oct-2026.
+// ---------------------------------------------------------------------------
+
+describe('a discount given on an invoice', () => {
+  const AS_AT = '?asOf=2026-10-31&yearStartMonth=7';
+  const read = async () => {
+    const rows = async (path: string, call: (p: string) => request.Test) => {
+      const res = await call(path);
+      expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(200);
+      return byKey(res.body.data.rows);
+    };
+    const income = api(A.viewerToken, A.slug);
+    const sheet = statement('balance-sheet', A.viewerToken, A.slug);
+    return {
+      accrual: await rows(QUERY, income),
+      cash: await rows(`${QUERY}&basis=CASH`, income),
+      sheet: await rows(AS_AT, sheet),
+      cashSheet: await rows(`${AS_AT}&basis=CASH`, sheet),
+      flow: await rows(QUERY, statement('cash-flow', A.viewerToken, A.slug)),
+    };
+  };
+  type Figures = Awaited<ReturnType<typeof read>>;
+  let before: Figures;
+  let after: Figures;
+  /** What the discount changed on one statement, first column, by line. */
+  const changed = (on: keyof Figures) =>
+    Object.fromEntries(
+      [...after[on]].flatMap(([key, amounts]) => {
+        const by = Number(amounts[0]) - Number(before[on].get(key)?.[0]);
+        return by === 0 || key.endsWith('_PERCENT') ? [] : [[key, by]];
+      }),
+    );
+
+  beforeAll(async () => {
+    before = await read();
+    const air = await owner.debitInvoice.findFirstOrThrow({ where: { code: 'DN-2026-4IA02' }, select: { id: true } });
+    const res = await request(app)
+      .post(`/api/tenant/accounts/debit-invoices/${air.id}/discount`)
+      .set('Authorization', `Bearer ${A.discountToken}`)
+      .set('X-Tenant-Slug', A.slug)
+      .send({ amount: '250', discountDate: '2026-10-28', reason: 'Late sailing' });
+    expect(res.status, JSON.stringify(res.body.error ?? {})).toBe(201);
+    after = await read();
+  });
+
+  it('on accrual, is a Discount against the revenue already invoiced, and never an exchange loss', () => {
+    const delta = changed('accrual');
+    expect(delta).toMatchObject({ DISCOUNTS: 250, NET_REVENUE: -250, GROSS_PROFIT: -250, OPERATING_PROFIT: -250, NET_PROFIT_AFTER_TAX: -250 });
+    for (const key of ['REV_AIR', 'GROSS_REVENUE', 'FX_GAIN', 'FX_LOSS']) expect(delta, key).not.toHaveProperty(key);
+  });
+
+  it('on a cash basis, changes no profit: nothing was received', () => {
+    expect(changed('cash')).toEqual({ REV_AIR: 250, GROSS_REVENUE: 250, DISCOUNTS: 250 });
+  });
+
+  it('takes the receivable down with the profit, and the sheet still balances', async () => {
+    expect(changed('sheet')).toMatchObject({ RECEIVABLE: -250, TOTAL_ASSETS: -250, PROFIT: -250, TOTAL_LIABILITIES_AND_EQUITY: -250 });
+    expect(changed('sheet')).not.toHaveProperty('RETAINED');
+    expect(after.sheet.has('DIFFERENCE')).toBe(false);
+    expect(changed('cashSheet')).toEqual({});
+  });
+
+  it('moves no cash', () => {
+    expect(changed('flow')).toEqual({});
+  });
+
+  it('is listed in the Discounts breakdown, under its customer', async () => {
+    for (const basis of ['ACCRUAL', 'CASH']) {
+      const res = await api(A.viewerToken, A.slug)(`/breakdown${QUERY}&basis=${basis}&line=DISCOUNTS&column=CURRENT_MONTH`);
+      expect(res.body.data.total).toBe('350.00');
+      expect(res.body.data.entries).toContainEqual(
+        expect.objectContaining({ voucherKind: 'JOURNAL', partyName: 'Exporter IA', amount: '250.00', details: 'Discount on DN-2026-4IA02: Late sailing' }),
+      );
     }
   });
 });
